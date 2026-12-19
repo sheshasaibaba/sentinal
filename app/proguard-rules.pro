@@ -8,6 +8,6 @@
 }
 
 # Keep Android framework services and receivers
--keep class com.androidblocker.serious.core.blocker.vpn.FocusVpnService
--keep class com.androidblocker.serious.core.blocker.accessibility.BlockerAccessibilityService
--keep class com.androidblocker.serious.core.blocker.admin.FocusDeviceAdminReceiver
+-keep class com.sentinel.app.core.blocker.vpn.FocusVpnService
+-keep class com.sentinel.app.core.blocker.accessibility.BlockerAccessibilityService
+-keep class com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver

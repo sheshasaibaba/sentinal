@@ -1,0 +1,286 @@
+package com.sentinel.app.core.data.datastore
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.sentinel.app.core.data.model.FocusSchedule
+import com.sentinel.app.core.data.model.FocusShieldSettings
+import com.sentinel.app.core.data.security.RecoveryKeyGenerator
+import com.sentinel.app.core.data.security.RecoveryTimerEngine
+import com.sentinel.app.core.data.security.RecoveryTimerState
+import com.sentinel.app.core.data.security.SecretHasher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+
+private val Context.focusShieldDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "focus_shield_settings",
+)
+
+class SettingsDataStore(private val context: Context) {
+    private object Keys {
+        val IS_STRICT_LOCK_ENABLED = booleanPreferencesKey("is_strict_lock_enabled")
+        val MASTER_PASSWORD = stringPreferencesKey("master_password")
+        val UNLOCK_PATTERN = stringPreferencesKey("unlock_pattern")
+        val MOTIVATION_NOTE = stringPreferencesKey("motivation_note")
+        val IS_VPN_ENABLED = booleanPreferencesKey("is_vpn_enabled")
+        val DISCLOSURE_ACCEPTED = booleanPreferencesKey("disclosure_accepted")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val TEMP_UNLOCK_UNTIL = longPreferencesKey("temp_unlock_until_epoch_ms")
+        val SCHEDULES_SERIALIZED = stringPreferencesKey("focus_schedules_v1")
+        val STREAK_START_DATE = stringPreferencesKey("streak_start_date_iso")
+        val RECOVERY_KEY_HASH = stringPreferencesKey("recovery_key_hash")
+        val RECOVERY_TIMER_ACTIVE = booleanPreferencesKey("recovery_timer_active")
+        val RECOVERY_ACCUMULATED_MS = longPreferencesKey("recovery_accumulated_ms")
+        val RECOVERY_ANCHOR_ELAPSED_MS = longPreferencesKey("recovery_anchor_elapsed_ms")
+        val RECOVERY_ANCHOR_EPOCH_MS = longPreferencesKey("recovery_anchor_epoch_ms")
+        val GAUNTLET_LOCKED_UNTIL_ELAPSED_MS = longPreferencesKey("gauntlet_locked_until_elapsed_ms")
+        val CUSTOM_BROWSER_PACKAGES = stringSetPreferencesKey("custom_browser_packages")
+        val BLOCK_UNSUPPORTED_BROWSERS = booleanPreferencesKey("block_unsupported_browsers")
+        val INCLUDE_SUDOKU_IN_GAUNTLET = booleanPreferencesKey("include_sudoku_in_gauntlet")
+    }
+
+    val settings: Flow<FocusShieldSettings> = context.focusShieldDataStore.data.map { prefs ->
+        val schedules = decodeSchedules(prefs[Keys.SCHEDULES_SERIALIZED])
+        FocusShieldSettings(
+            isStrictLockEnabled = prefs[Keys.IS_STRICT_LOCK_ENABLED] ?: false,
+            passwordHash = prefs[Keys.MASTER_PASSWORD].orEmpty(),
+            patternHash = prefs[Keys.UNLOCK_PATTERN].orEmpty(),
+            motivationNote = prefs[Keys.MOTIVATION_NOTE]
+                ?: FocusShieldSettings.DEFAULT_MOTIVATION_NOTE,
+            isVpnEnabled = prefs[Keys.IS_VPN_ENABLED] ?: false,
+            disclosureAccepted = prefs[Keys.DISCLOSURE_ACCEPTED] ?: false,
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            temporaryUnlockUntilElapsedMs = prefs[Keys.TEMP_UNLOCK_UNTIL] ?: 0L,
+            schedules = schedules,
+            streakStartDateIso = prefs[Keys.STREAK_START_DATE].orEmpty(),
+            recoveryKeyHash = prefs[Keys.RECOVERY_KEY_HASH].orEmpty(),
+            recoveryTimer = RecoveryTimerState(
+                isActive = prefs[Keys.RECOVERY_TIMER_ACTIVE] ?: false,
+                accumulatedMs = prefs[Keys.RECOVERY_ACCUMULATED_MS] ?: 0L,
+                lastAnchorElapsedMs = prefs[Keys.RECOVERY_ANCHOR_ELAPSED_MS] ?: 0L,
+                lastAnchorEpochMs = prefs[Keys.RECOVERY_ANCHOR_EPOCH_MS] ?: 0L,
+            ),
+            gauntletLockedUntilElapsedMs = prefs[Keys.GAUNTLET_LOCKED_UNTIL_ELAPSED_MS] ?: 0L,
+            customBrowserPackages = prefs[Keys.CUSTOM_BROWSER_PACKAGES].orEmpty(),
+            blockUnsupportedBrowsers = prefs[Keys.BLOCK_UNSUPPORTED_BROWSERS] ?: false,
+            includeSudokuInGauntlet = prefs[Keys.INCLUDE_SUDOKU_IN_GAUNTLET] ?: false,
+        )
+    }
+
+    /** One-time upgrade of plain-text credentials written by earlier versions. */
+    suspend fun migrateLegacyCredentials() {
+        context.focusShieldDataStore.edit { prefs ->
+            val pw = prefs[Keys.MASTER_PASSWORD].orEmpty()
+            if (SecretHasher.needsRehash(pw)) {
+                prefs[Keys.MASTER_PASSWORD] = SecretHasher.hash(pw)
+            }
+            val pattern = prefs[Keys.UNLOCK_PATTERN].orEmpty()
+            if (SecretHasher.needsRehash(pattern)) {
+                val digits = pattern.split(",").mapNotNull { it.trim().toIntOrNull() }
+                prefs[Keys.UNLOCK_PATTERN] = SecretHasher.hash(SecretHasher.patternToSecret(digits))
+            }
+            // Seed streak start date if strict lock was already enabled before streaks shipped
+            if ((prefs[Keys.IS_STRICT_LOCK_ENABLED] == true) && prefs[Keys.STREAK_START_DATE].isNullOrBlank()) {
+                prefs[Keys.STREAK_START_DATE] = LocalDate.now().toString()
+            }
+        }
+    }
+
+    suspend fun setStrictLockEnabled(enabled: Boolean) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.IS_STRICT_LOCK_ENABLED] = enabled
+            if (enabled) {
+                if (prefs[Keys.STREAK_START_DATE].isNullOrBlank()) {
+                    prefs[Keys.STREAK_START_DATE] = LocalDate.now().toString()
+                }
+            } else {
+                val schedules = decodeSchedules(prefs[Keys.SCHEDULES_SERIALIZED])
+                if (schedules.none { it.enabled }) {
+                    prefs[Keys.STREAK_START_DATE] = ""
+                }
+            }
+        }
+    }
+
+    suspend fun updateSchedule(updated: FocusSchedule) {
+        context.focusShieldDataStore.edit { prefs ->
+            val current = decodeSchedules(prefs[Keys.SCHEDULES_SERIALIZED])
+            val next = current.map { if (it.id == updated.id) updated else it }
+            prefs[Keys.SCHEDULES_SERIALIZED] = encodeSchedules(next)
+            val anyProtection = (prefs[Keys.IS_STRICT_LOCK_ENABLED] == true) || next.any { it.enabled }
+            if (anyProtection) {
+                if (prefs[Keys.STREAK_START_DATE].isNullOrBlank()) {
+                    prefs[Keys.STREAK_START_DATE] = LocalDate.now().toString()
+                }
+            } else {
+                prefs[Keys.STREAK_START_DATE] = ""
+            }
+        }
+    }
+
+    suspend fun saveCredentials(
+        masterPassword: String,
+        unlockPattern: List<Int>,
+        recoveryKey: String? = null,
+    ) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.MASTER_PASSWORD] = SecretHasher.hash(masterPassword)
+            prefs[Keys.UNLOCK_PATTERN] = SecretHasher.hash(SecretHasher.patternToSecret(unlockPattern))
+            if (!recoveryKey.isNullOrBlank()) {
+                prefs[Keys.RECOVERY_KEY_HASH] = SecretHasher.hash(RecoveryKeyGenerator.normalize(recoveryKey))
+            }
+            // Clear any in-flight 24h recovery countdown once fresh credentials are saved
+            prefs[Keys.RECOVERY_TIMER_ACTIVE] = false
+            prefs[Keys.RECOVERY_ACCUMULATED_MS] = 0L
+            prefs[Keys.RECOVERY_ANCHOR_ELAPSED_MS] = 0L
+            prefs[Keys.RECOVERY_ANCHOR_EPOCH_MS] = 0L
+        }
+    }
+
+    suspend fun startRecoveryTimer(nowElapsedMs: Long, nowEpochMs: Long) {
+        context.focusShieldDataStore.edit { prefs ->
+            // Never reset an already-running recovery timer!
+            if (prefs[Keys.RECOVERY_TIMER_ACTIVE] == true) return@edit
+            val started = RecoveryTimerEngine.start(nowElapsedMs, nowEpochMs)
+            prefs[Keys.RECOVERY_TIMER_ACTIVE] = started.isActive
+            prefs[Keys.RECOVERY_ACCUMULATED_MS] = started.accumulatedMs
+            prefs[Keys.RECOVERY_ANCHOR_ELAPSED_MS] = started.lastAnchorElapsedMs
+            prefs[Keys.RECOVERY_ANCHOR_EPOCH_MS] = started.lastAnchorEpochMs
+        }
+    }
+
+    suspend fun checkpointRecoveryTimer(nowElapsedMs: Long, nowEpochMs: Long) {
+        context.focusShieldDataStore.edit { prefs ->
+            if (prefs[Keys.RECOVERY_TIMER_ACTIVE] != true) return@edit
+            val current = RecoveryTimerState(
+                isActive = true,
+                accumulatedMs = prefs[Keys.RECOVERY_ACCUMULATED_MS] ?: 0L,
+                lastAnchorElapsedMs = prefs[Keys.RECOVERY_ANCHOR_ELAPSED_MS] ?: 0L,
+                lastAnchorEpochMs = prefs[Keys.RECOVERY_ANCHOR_EPOCH_MS] ?: 0L,
+            )
+            val advanced = RecoveryTimerEngine.advance(current, nowElapsedMs, nowEpochMs)
+            prefs[Keys.RECOVERY_ACCUMULATED_MS] = advanced.accumulatedMs
+            prefs[Keys.RECOVERY_ANCHOR_ELAPSED_MS] = advanced.lastAnchorElapsedMs
+            prefs[Keys.RECOVERY_ANCHOR_EPOCH_MS] = advanced.lastAnchorEpochMs
+        }
+    }
+
+    suspend fun setMotivationNote(note: String) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.MOTIVATION_NOTE] = note.ifBlank {
+                FocusShieldSettings.DEFAULT_MOTIVATION_NOTE
+            }
+        }
+    }
+
+    suspend fun setVpnEnabled(enabled: Boolean) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.IS_VPN_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setDisclosureAccepted(accepted: Boolean) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.DISCLOSURE_ACCEPTED] = accepted
+        }
+    }
+
+    suspend fun completeOnboarding(
+        masterPassword: String? = null,
+        unlockPattern: List<Int>? = null,
+        recoveryKey: String? = null,
+        includeSudokuInGauntlet: Boolean = false,
+    ) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.DISCLOSURE_ACCEPTED] = true
+            prefs[Keys.ONBOARDING_COMPLETED] = true
+            prefs[Keys.INCLUDE_SUDOKU_IN_GAUNTLET] = includeSudokuInGauntlet
+            if (!masterPassword.isNullOrBlank() && !unlockPattern.isNullOrEmpty()) {
+                prefs[Keys.MASTER_PASSWORD] = SecretHasher.hash(masterPassword)
+                prefs[Keys.UNLOCK_PATTERN] = SecretHasher.hash(SecretHasher.patternToSecret(unlockPattern))
+                if (!recoveryKey.isNullOrBlank()) {
+                    prefs[Keys.RECOVERY_KEY_HASH] = SecretHasher.hash(RecoveryKeyGenerator.normalize(recoveryKey))
+                }
+            }
+        }
+    }
+
+    suspend fun grantTemporaryUnlockWindow(untilElapsedMs: Long) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.TEMP_UNLOCK_UNTIL] = untilElapsedMs
+        }
+    }
+
+    suspend fun setGauntletLockedUntil(untilElapsedMs: Long) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.GAUNTLET_LOCKED_UNTIL_ELAPSED_MS] = untilElapsedMs
+        }
+    }
+
+    suspend fun addCustomBrowser(packageName: String) {
+        val cleaned = packageName.trim()
+        if (cleaned.isEmpty()) return
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BROWSER_PACKAGES] = prefs[Keys.CUSTOM_BROWSER_PACKAGES].orEmpty() + cleaned
+        }
+    }
+
+    suspend fun removeCustomBrowser(packageName: String) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BROWSER_PACKAGES] = prefs[Keys.CUSTOM_BROWSER_PACKAGES].orEmpty() - packageName
+        }
+    }
+
+    suspend fun setBlockUnsupportedBrowsers(enabled: Boolean) {
+        context.focusShieldDataStore.edit { prefs ->
+            prefs[Keys.BLOCK_UNSUPPORTED_BROWSERS] = enabled
+        }
+    }
+
+    companion object {
+        internal fun encodeSchedules(schedules: List<FocusSchedule>): String =
+            schedules.joinToString(";") { s ->
+                val days = s.daysOfWeek.sorted().joinToString(",")
+                "${s.id}|${if (s.enabled) 1 else 0}|${s.startHour}|${s.startMinute}|${s.endHour}|${s.endMinute}|$days"
+            }
+
+        internal fun decodeSchedules(raw: String?): List<FocusSchedule> {
+            if (raw.isNullOrBlank()) return FocusSchedule.DEFAULTS
+            val byId = HashMap<String, FocusSchedule>()
+            for (token in raw.split(";")) {
+                val parts = token.split("|")
+                if (parts.size < 6) continue
+                val id = parts[0]
+                val base = FocusSchedule.DEFAULTS.firstOrNull { it.id == id } ?: continue
+                val enabled = parts[1] == "1"
+                val startH = parts[2].toIntOrNull()?.coerceIn(0, 23) ?: base.startHour
+                val startM = parts[3].toIntOrNull()?.coerceIn(0, 59) ?: base.startMinute
+                val endH = parts[4].toIntOrNull()?.coerceIn(0, 23) ?: base.endHour
+                val endM = parts[5].toIntOrNull()?.coerceIn(0, 59) ?: base.endMinute
+                val days = parts.getOrNull(6)
+                    ?.split(",")
+                    ?.mapNotNull { it.toIntOrNull() }
+                    ?.filter { it in 1..7 }
+                    ?.toSet()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: base.daysOfWeek
+                byId[id] = base.copy(
+                    enabled = enabled,
+                    startHour = startH,
+                    startMinute = startM,
+                    endHour = endH,
+                    endMinute = endM,
+                    daysOfWeek = days,
+                )
+            }
+            return FocusSchedule.DEFAULTS.map { byId[it.id] ?: it }
+        }
+    }
+}

@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.androidblocker.serious"
+    namespace = "com.sentinel.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.androidblocker.serious"
+        applicationId = "com.sentinel.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 130
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -66,7 +66,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.navigation.compose)
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

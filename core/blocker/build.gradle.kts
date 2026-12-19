@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.androidblocker.serious.core.blocker"
+    namespace = "com.sentinel.app.core.blocker"
     compileSdk = 35
 
     defaultConfig {

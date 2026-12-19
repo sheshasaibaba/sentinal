@@ -26,7 +26,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "androidblockerserious"
+rootProject.name = "Sentinel"
 
 include(":app")
 include(":core:data")

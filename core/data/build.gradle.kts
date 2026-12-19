@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.androidblocker.serious.core.data"
+    namespace = "com.sentinel.app.core.data"
     compileSdk = 35
 
     defaultConfig {

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="device_admin_label">Sentinel Uninstall Guard</string>
-    <string name="device_admin_description">Disables impulsive uninstallation while Strict Anti-Tamper Lock is enabled. 100% on-device.</string>
-    <string name="accessibility_service_description">Enforces daily app timers, blocks app re-downloads in Play Store, provides browser &amp; Custom Tab URL fallback, and prevents tampering with Sentinel settings while Strict Lock is active. Zero data leaves this device.</string>
+    <string name="device_admin_description">Stops you from uninstalling Sentinel while Strict Lock is on. Everything stays on your phone.</string>
+    <string name="accessibility_service_description">Checks daily app timers, blocks websites in browsers, stops reinstalling blocked apps on Google Play, and protects Sentinel settings while Strict Lock is on. No data leaves your phone.</string>
 </resources>
