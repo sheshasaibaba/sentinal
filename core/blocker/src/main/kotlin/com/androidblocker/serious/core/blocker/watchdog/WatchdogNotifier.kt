@@ -1,0 +1,96 @@
+package com.androidblocker.serious.core.blocker.watchdog
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
+import android.content.Context
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import com.androidblocker.serious.core.blocker.R
+import com.androidblocker.serious.core.blocker.accessibility.BlockerAccessibilityService
+import com.androidblocker.serious.core.blocker.admin.FocusDeviceAdminReceiver
+
+/**
+ * Fires urgent, high-priority alerts if FocusShield's Accessibility Guard or Device Admin
+ * protection is disabled while Strict Lock or a Focus Schedule is active.
+ */
+object WatchdogNotifier {
+    private const val CHANNEL_ID = "focusshield_watchdog_alerts"
+    private const val ALERT_NOTIFICATION_ID = 3001
+
+    fun isAccessibilityEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val expected = "${context.packageName}/${BlockerAccessibilityService::class.java.name}"
+        val shortExpected = "${context.packageName}/.accessibility.BlockerAccessibilityService"
+        return enabled.split(':').any {
+            it.equals(expected, ignoreCase = true) || it.equals(shortExpected, ignoreCase = true)
+        }
+    }
+
+    fun isDeviceAdminActive(context: Context): Boolean {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+        return dpm.isAdminActive(FocusDeviceAdminReceiver.componentName(context))
+    }
+
+    fun notifyProtectionDisabled(
+        context: Context,
+        missingAccessibility: Boolean,
+        missingDeviceAdmin: Boolean,
+    ) {
+        if (!missingAccessibility && !missingDeviceAdmin) return
+        val manager = ensureChannel(context)
+
+        val missingDesc = when {
+            missingAccessibility && missingDeviceAdmin -> "Accessibility Service and Device Admin are disabled"
+            missingAccessibility -> "Accessibility Service was turned off"
+            else -> "Device Admin Uninstall Guard was deactivated"
+        }
+
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val pendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                context,
+                ALERT_NOTIFICATION_ID,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
+        val body = "$missingDesc while Sentinel protection is active. Tap to restore your shield immediately."
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_sentinel_notification)
+            .setContentTitle("Urgent: Sentinel Guard Disabled")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching { manager.notify(ALERT_NOTIFICATION_ID, notification) }
+    }
+
+    fun cancelProtectionAlert(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(ALERT_NOTIFICATION_ID) }
+    }
+
+    private fun ensureChannel(context: Context): NotificationManager {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Sentinel Protection Alerts",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Urgent alerts when Accessibility Service or Device Admin is disabled."
+            enableVibration(true)
+        }
+        manager.createNotificationChannel(channel)
+        return manager
+    }
+}

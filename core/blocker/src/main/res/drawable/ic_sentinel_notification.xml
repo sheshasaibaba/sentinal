@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sentinel shield silhouette with T-visor cutout for monochrome status bar & themed icons -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2L4,5.2V11.1C4,16.1 7.4,20.7 12,22C16.6,20.7 20,16.1 20,11.1V5.2L12,2ZM16.8,10.5L14.2,11.6V17.4L12,18.2L9.8,17.4V11.6L7.2,10.5V8.3L12,9.8L16.8,8.3V10.5Z" />
+</vector>

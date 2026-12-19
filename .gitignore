@@ -1,0 +1,42 @@
+# Secrets & local environment config
+local.properties
+.env
+.env.*
+*.env
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+google-services.json
+keystore.properties
+signing.properties
+
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+*/build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
+hs_err_pid*
+
+# IDE & OS files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*~
+
+# Local agent / tool config
+.agents/
+.gemini/

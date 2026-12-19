@@ -1,0 +1,41 @@
+FocusShield Third-Party Notices
+===============================
+
+This project adapts and incorporates ideas and multi-tile sliding drag-state mechanics from:
+
+1. SlideGrid (15-puzzle-solver)
+   Repository: https://github.com/legoninjago161514-a11y/15-puzzle-solver
+   License: MIT License
+   Copyright (c) 2026 SlideGrid Contributors
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.
+
+2. Nikaalo (Rush Hour / Traffic Unblock Engine & BFS-verified levels)
+   Repository: https://github.com/coding-king-sk/nikaalo-game
+   License: MIT License
+   Copyright (c) 2026 coding-king-sk
+
+3. 2048 Compose (Merge mechanics inspiration)
+   Repository: https://github.com/vlibrovs/2048
+   License: MIT License
+   Copyright (c) 2022 Vladyslav Librovskyi
+
+4. Minesweeper-J-Compose (Safe-first-tap Minesweeper mechanics inspiration)
+   Repository: https://github.com/jayasuryat/minesweeper-j-compose
+   License: Apache License 2.0
