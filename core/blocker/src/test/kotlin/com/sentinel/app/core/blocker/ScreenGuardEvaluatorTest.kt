@@ -1,5 +1,6 @@
 package com.sentinel.app.core.blocker
 
+import com.sentinel.app.core.blocker.accessibility.GuardAction
 import com.sentinel.app.core.blocker.accessibility.GuardDecision
 import com.sentinel.app.core.blocker.accessibility.ScreenGuardEvaluator
 import com.sentinel.app.core.data.model.AppLimit
@@ -57,52 +58,62 @@ class ScreenGuardEvaluatorTest {
     }
 
     @Test
-    fun `blocks Reddit install page in Google Play Store`() {
+    fun `Play Store is never scanned or falsely blocked even when Reddit appears on screen`() {
         val decision = ScreenGuardEvaluator.evaluate(
             packageName = ScreenGuardEvaluator.PLAY_STORE_PACKAGE,
             visibleTexts = listOf("Reddit", "Reddit Inc.", "Install", "4.6 ★"),
             blockedDomains = domains,
             blockedKeywords = keywords,
-            isStrictAntiTamperEnforced = false,
+            isStrictAntiTamperEnforced = true,
+            isProtectionActive = true,
         )
-        assertTrue(decision is GuardDecision.Block)
-        assertEquals(BlockSource.ACCESSIBILITY_PLAY_STORE, (decision as GuardDecision.Block).source)
+        assertEquals(GuardDecision.Allow, decision)
     }
 
     @Test
-    fun `blocks Settings and Package Installer tampering with requireHomeAction only when anti-tamper enforced`() {
-        val settingsTexts = listOf("App info", "FocusShield", "Force stop", "Uninstall")
-
-        val duringTempUnlock = ScreenGuardEvaluator.evaluate(
-            packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
-            visibleTexts = settingsTexts,
+    fun `when Shield protection is off, blocked apps and websites are allowed freely`() {
+        val redditApp = ScreenGuardEvaluator.evaluate(
+            packageName = "com.reddit.frontpage",
+            visibleTexts = emptyList(),
             blockedDomains = domains,
             blockedKeywords = keywords,
-            isStrictAntiTamperEnforced = false,
+            isProtectionActive = false,
         )
-        assertEquals(GuardDecision.Allow, duringTempUnlock)
+        assertEquals(GuardDecision.Allow, redditApp)
 
-        val enforced = ScreenGuardEvaluator.evaluate(
+        val redditWeb = ScreenGuardEvaluator.evaluate(
+            packageName = "com.android.chrome",
+            visibleTexts = listOf("https://reddit.com/r/android"),
+            blockedDomains = domains,
+            blockedKeywords = keywords,
+            isProtectionActive = false,
+        )
+        assertEquals(GuardDecision.Allow, redditWeb)
+    }
+
+    @Test
+    fun `ordinary Sentinel App Info is allowed while Device Admin deactivation and PackageInstaller use BACK_AND_NOTIFY`() {
+        val ordinaryAppInfo = ScreenGuardEvaluator.evaluate(
             packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
-            visibleTexts = settingsTexts,
+            visibleTexts = listOf("App info", "Sentinel", "Archive", "Uninstall", "Force stop"),
             blockedDomains = domains,
             blockedKeywords = keywords,
             isStrictAntiTamperEnforced = true,
+            eventClassName = "com.android.settings.spa.SpaActivity",
         )
-        assertTrue(enforced is GuardDecision.Block)
-        val block = enforced as GuardDecision.Block
-        assertEquals(BlockSource.ACCESSIBILITY_SETTINGS_TAMPER, block.source)
-        assertTrue(block.requireHomeAction)
+        assertEquals(GuardDecision.Allow, ordinaryAppInfo)
 
         val pkgInstaller = ScreenGuardEvaluator.evaluate(
             packageName = "com.google.android.packageinstaller",
-            visibleTexts = listOf("FocusShield", "Do you want to uninstall this app?", "Uninstall"),
+            visibleTexts = listOf("Sentinel", "Do you want to uninstall this app?", "Cancel", "OK"),
             blockedDomains = domains,
             blockedKeywords = keywords,
             isStrictAntiTamperEnforced = true,
         )
         assertTrue(pkgInstaller is GuardDecision.Block)
-        assertTrue((pkgInstaller as GuardDecision.Block).requireHomeAction)
+        val pkgBlock = pkgInstaller as GuardDecision.Block
+        assertEquals(GuardAction.BACK_AND_NOTIFY, pkgBlock.action)
+        assertFalse(pkgBlock.requireHomeAction)
     }
 
     @Test
@@ -236,26 +247,39 @@ class ScreenGuardEvaluatorTest {
     }
 
     @Test
-    fun `locale-independent Settings class name triggers anti-tamper without English action labels`() {
-        // Simulated Spanish App Info screen for Sentinel (no English "Force stop" / "Uninstall" text)
-        val spanishAppInfo = ScreenGuardEvaluator.evaluate(
+    fun `locale-independent Device Admin and Accessibility toggle class names trigger BACK_AND_NOTIFY`() {
+        // Simulated Spanish Device Admin deactivation screen for Sentinel
+        val spanishDeviceAdmin = ScreenGuardEvaluator.evaluate(
             packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
-            visibleTexts = listOf("Información de la app", "Sentinel", "Forzar detención", "Desinstalar"),
+            visibleTexts = listOf("Aplicación de administración de dispositivos", "Sentinel", "Desactivar y desinstalar"),
             blockedDomains = emptySet(),
             blockedKeywords = emptySet(),
             isStrictAntiTamperEnforced = true,
-            eventClassName = "com.android.settings.applications.InstalledAppDetails",
+            eventClassName = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
         )
-        assertTrue(spanishAppInfo is GuardDecision.Block)
-        assertEquals(BlockSource.ACCESSIBILITY_SETTINGS_TAMPER, (spanishAppInfo as GuardDecision.Block).source)
-        assertTrue(spanishAppInfo.requireHomeAction)
+        assertTrue(spanishDeviceAdmin is GuardDecision.Block)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (spanishDeviceAdmin as GuardDecision.Block).action)
+        assertFalse(spanishDeviceAdmin.requireHomeAction)
+
+        // Accessibility service toggle screen for Sentinel
+        val accessibilityToggle = ScreenGuardEvaluator.evaluate(
+            packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
+            visibleTexts = listOf("Sentinel", "Use Sentinel"),
+            blockedDomains = emptySet(),
+            blockedKeywords = emptySet(),
+            isStrictAntiTamperEnforced = true,
+            eventClassName = "com.android.settings.accessibility.ToggleAccessibilityServicePreferenceFragment",
+        )
+        assertTrue(accessibilityToggle is GuardDecision.Block)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (accessibilityToggle as GuardDecision.Block).action)
+        assertFalse(accessibilityToggle.requireHomeAction)
     }
 
     @Test
     fun `device admin deactivation stays guarded after strict lock is off once 5-min unlock expires`() {
         val deviceAdminScreen = ScreenGuardEvaluator.evaluate(
             packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
-            visibleTexts = listOf("Sentinel Uninstall Guard", "Deactivate this device admin app"),
+            visibleTexts = listOf("Sentinel", "Deactivate this device admin app"),
             blockedDomains = emptySet(),
             blockedKeywords = emptySet(),
             isStrictAntiTamperEnforced = false,
@@ -263,12 +287,13 @@ class ScreenGuardEvaluatorTest {
             isDeviceAdminGuardEnforced = true,
         )
         assertTrue(deviceAdminScreen is GuardDecision.Block)
-        assertTrue((deviceAdminScreen as GuardDecision.Block).requireHomeAction)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (deviceAdminScreen as GuardDecision.Block).action)
+        assertFalse(deviceAdminScreen.requireHomeAction)
 
         // During the 5-min temporary unlock window (isDeviceAdminGuardEnforced = false), deactivation is allowed
         val duringTempUnlock = ScreenGuardEvaluator.evaluate(
             packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
-            visibleTexts = listOf("Sentinel Uninstall Guard", "Deactivate this device admin app"),
+            visibleTexts = listOf("Sentinel", "Deactivate this device admin app"),
             blockedDomains = emptySet(),
             blockedKeywords = emptySet(),
             isStrictAntiTamperEnforced = false,
@@ -342,7 +367,7 @@ class ScreenGuardEvaluatorTest {
     }
 
     @Test
-    fun `package installer uninstall dialog for Sentinel is blocked when strict lock is on (no VPN needed)`() {
+    fun `package installer uninstall dialog for Sentinel uses BACK_AND_NOTIFY when strict lock is on`() {
         val uninstallDialog = ScreenGuardEvaluator.evaluate(
             packageName = "com.google.android.packageinstaller",
             visibleTexts = listOf("Sentinel", "Do you want to uninstall this app?", "Cancel", "OK"),
@@ -353,11 +378,12 @@ class ScreenGuardEvaluatorTest {
         )
         assertTrue(uninstallDialog is GuardDecision.Block)
         assertEquals(BlockSource.ACCESSIBILITY_SETTINGS_TAMPER, (uninstallDialog as GuardDecision.Block).source)
-        assertTrue(uninstallDialog.requireHomeAction)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, uninstallDialog.action)
+        assertFalse(uninstallDialog.requireHomeAction)
     }
 
     @Test
-    fun `localized package installer dialog mentioning Sentinel is blocked unconditionally under strict lock`() {
+    fun `localized package installer dialog mentioning Sentinel uses BACK_AND_NOTIFY under strict lock`() {
         val localizedDialog = ScreenGuardEvaluator.evaluate(
             packageName = "com.android.packageinstaller",
             visibleTexts = listOf("Sentinel", "¿Quieres desinstalar esta aplicación?", "Cancelar", "Aceptar"),
@@ -366,7 +392,8 @@ class ScreenGuardEvaluatorTest {
             isStrictAntiTamperEnforced = true,
         )
         assertTrue(localizedDialog is GuardDecision.Block)
-        assertTrue((localizedDialog as GuardDecision.Block).requireHomeAction)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (localizedDialog as GuardDecision.Block).action)
+        assertFalse(localizedDialog.requireHomeAction)
     }
 
     @Test
@@ -395,7 +422,7 @@ class ScreenGuardEvaluatorTest {
     }
 
     @Test
-    fun `permission controller tampering with Sentinel is blocked under strict lock`() {
+    fun `permission controller tampering with Sentinel uses BACK_AND_NOTIFY under strict lock`() {
         val permScreen = ScreenGuardEvaluator.evaluate(
             packageName = "com.google.android.permissioncontroller",
             visibleTexts = listOf("App permissions", "Sentinel", "Notifications"),
@@ -404,6 +431,22 @@ class ScreenGuardEvaluatorTest {
             isStrictAntiTamperEnforced = true,
         )
         assertTrue(permScreen is GuardDecision.Block)
-        assertTrue((permScreen as GuardDecision.Block).requireHomeAction)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (permScreen as GuardDecision.Block).action)
+        assertFalse(permScreen.requireHomeAction)
+    }
+
+    @Test
+    fun `Android 15 Deactivate and uninstall Device Admin screen uses BACK_AND_NOTIFY when strict lock is on`() {
+        val deactivateAndUninstall = ScreenGuardEvaluator.evaluate(
+            packageName = ScreenGuardEvaluator.SETTINGS_PACKAGE,
+            visibleTexts = listOf("Device admin apps", "Sentinel", "Deactivate & uninstall"),
+            blockedDomains = emptySet(),
+            blockedKeywords = emptySet(),
+            isStrictAntiTamperEnforced = true,
+            isDeviceAdminGuardEnforced = true,
+        )
+        assertTrue(deactivateAndUninstall is GuardDecision.Block)
+        assertEquals(GuardAction.BACK_AND_NOTIFY, (deactivateAndUninstall as GuardDecision.Block).action)
+        assertFalse(deactivateAndUninstall.requireHomeAction)
     }
 }

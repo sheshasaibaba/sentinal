@@ -81,26 +81,44 @@ class RecoverySecurityTest {
     }
 
     @Test
-    fun `clock jump plus reboot cannot bypass 24h in one shot and backward clock never subtracts`() {
+    fun `repeated clock jumps plus reboots are cumulatively capped and backward clock never subtracts`() {
         val t0Epoch = 1_700_000_000_000L
         val t0Elapsed = 100_000L
         val started = RecoveryTimerEngine.start(nowElapsedMs = t0Elapsed, nowEpochMs = t0Epoch)
 
-        // Try setting clock +30h and rebooting immediately -> capped at 12h max credit per reboot
-        val afterCheatReboot = RecoveryTimerEngine.advance(
+        // Try setting clock +30h and rebooting -> capped at cumulative 4h wall-clock budget
+        val afterCheatReboot1 = RecoveryTimerEngine.advance(
             state = started,
             nowElapsedMs = 10_000L,
             nowEpochMs = t0Epoch + 30 * hourMs,
         )
-        assertEquals(12 * hourMs, afterCheatReboot.accumulatedMs)
-        assertFalse(RecoveryTimerEngine.isReadyToReset(afterCheatReboot, 10_000L, t0Epoch + 30 * hourMs))
+        assertEquals(RecoveryTimerEngine.MAX_TOTAL_REBOOT_WALL_CREDIT_MS, afterCheatReboot1.accumulatedMs)
+        assertFalse(RecoveryTimerEngine.isReadyToReset(afterCheatReboot1, 10_000L, t0Epoch + 30 * hourMs))
+
+        // Wait 1 minute on same boot, then jump clock +30h and reboot a second time -> wall budget exhausted!
+        val afterBriefWait = RecoveryTimerEngine.advance(
+            state = afterCheatReboot1,
+            nowElapsedMs = 70_000L,
+            nowEpochMs = t0Epoch + 30 * hourMs + 60_000L,
+        )
+        val afterCheatReboot2 = RecoveryTimerEngine.advance(
+            state = afterBriefWait,
+            nowElapsedMs = 5_000L,
+            nowEpochMs = t0Epoch + 60 * hourMs,
+        )
+        // Only the 5s monotonic boot uptime + 60s brief wait should be added beyond the 4h wall cap.
+        assertEquals(
+            RecoveryTimerEngine.MAX_TOTAL_REBOOT_WALL_CREDIT_MS + 65_000L,
+            afterCheatReboot2.accumulatedMs,
+        )
+        assertFalse(RecoveryTimerEngine.isReadyToReset(afterCheatReboot2, 5_000L, t0Epoch + 60 * hourMs))
 
         // Moving clock backward and rebooting never reduces accumulatedMs
         val afterBackClockReboot = RecoveryTimerEngine.advance(
-            state = afterCheatReboot,
-            nowElapsedMs = 5_000L,
+            state = afterCheatReboot2,
+            nowElapsedMs = 3_000L,
             nowEpochMs = t0Epoch - 10 * hourMs,
         )
-        assertTrue(afterBackClockReboot.accumulatedMs >= 12 * hourMs)
+        assertTrue(afterBackClockReboot.accumulatedMs >= afterCheatReboot2.accumulatedMs)
     }
 }

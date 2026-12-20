@@ -1,5 +1,6 @@
 package com.sentinel.app.ui.shield
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,12 +26,15 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,8 +47,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +70,7 @@ import com.sentinel.app.R
 import com.sentinel.app.core.data.model.BlockSource
 import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.schedule.FocusScheduleEvaluator
+import com.sentinel.app.core.data.security.RecoveryTimerEngine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,20 +95,49 @@ fun ShieldScreen(
     onToggleVpn: (Boolean) -> Unit,
     onOpenDeviceAdminSettings: () -> Unit,
     onOpenNetworkDnsSettings: () -> Unit,
-    onTestShield: () -> Unit = {},
+    onTogglePublicDnsFallback: (Boolean) -> Unit = {},
+    onStartStorageRecoveryTimer: () -> Unit = {},
+    onCompleteStorageRecoveryReset: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var editingNote by remember { mutableStateOf(false) }
     var showStrictWarning by remember { mutableStateOf(false) }
+    var showMissingPermissionsDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
     var noteDraft by remember(uiState.settings.motivationNote) {
         mutableStateOf(uiState.settings.motivationNote)
     }
 
+    val context = LocalContext.current
+    val appVersionName = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "1.3.0" }
+    }
+
+    // Live tick while ShieldScreen is visible and a temp unlock or schedule is active so status
+    // badges update automatically without requiring a manual tab switch or resume.
+    var liveTick by remember { mutableLongStateOf(0L) }
+    val hasActiveScheduleOrTempUnlock = uiState.settings.schedules.any { it.enabled } ||
+        uiState.settings.isInTemporaryUnlockWindow()
+    LaunchedEffect(hasActiveScheduleOrTempUnlock) {
+        if (!hasActiveScheduleOrTempUnlock) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(15_000L)
+            liveTick += 1L
+        }
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val tickRead = liveTick
+
     val isManualLocked = uiState.settings.isStrictLockEnabled
-    val isScheduleActive = uiState.activeScheduleName != null
+    val isScheduleActive = uiState.activeScheduleName != null || uiState.settings.isScheduleLockActive()
     val isEffectivelyLocked = isManualLocked || isScheduleActive
     val inTempUnlock = uiState.settings.isInTemporaryUnlockWindow()
+    val allCorePermissionsGranted = uiState.permissions.usageAccessGranted &&
+        uiState.permissions.accessibilityGranted &&
+        uiState.permissions.deviceAdminGranted
     val shieldActive = isEffectivelyLocked ||
         uiState.permissions.accessibilityGranted ||
         uiState.permissions.vpnRunning
@@ -113,6 +150,31 @@ fun ShieldScreen(
                 onEnableStrictLock()
             },
         )
+    }
+
+    if (showMissingPermissionsDialog) {
+        MissingPermissionsRequiredDialog(
+            usageAccessGranted = uiState.permissions.usageAccessGranted,
+            accessibilityGranted = uiState.permissions.accessibilityGranted,
+            deviceAdminGranted = uiState.permissions.deviceAdminGranted,
+            onOpenUsageAccess = {
+                showMissingPermissionsDialog = false
+                onOpenUsageAccessSettings()
+            },
+            onOpenAccessibility = {
+                showMissingPermissionsDialog = false
+                onOpenAccessibilitySettings()
+            },
+            onOpenDeviceAdmin = {
+                showMissingPermissionsDialog = false
+                onOpenDeviceAdminSettings()
+            },
+            onDismiss = { showMissingPermissionsDialog = false },
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutSentinelDialog(onDismiss = { showAboutDialog = false })
     }
 
     editingSchedule?.let { schedule ->
@@ -134,6 +196,17 @@ fun ShieldScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Dedicated Storage Recovery Mode Card (shown when DataStore corruption / IOException triggered fail-closed mode)
+        if (uiState.settings.storageRecoveryRequired) {
+            item {
+                StorageRecoveryModeCard(
+                    recoveryTimer = uiState.settings.recoveryTimer,
+                    onStart24HourRecovery = onStartStorageRecoveryTimer,
+                    onCompleteRecoveryReset = onCompleteStorageRecoveryReset,
+                )
+            }
+        }
+
         // Hero Status Card
         item {
             ShadcnCard(
@@ -221,18 +294,22 @@ fun ShieldScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Strict Anti-Tamper Lock",
+                            text = "Sentinel Shield (Strict Lock)",
                             style = MaterialTheme.typography.titleSmall,
                             color = FocusColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = if (isManualLocked) {
-                                "9-Layer Unlock Gauntlet required to weaken any rule"
+                                if (uiState.permissions.isDeviceOwner) {
+                                    "Strict Lock active (Device Owner mode: OS-enforced uninstall lock enabled)."
+                                } else {
+                                    "Strict Lock active (Consumer mode: tamper friction enabled; OS-enforced uninstall lock requires Device Owner setup)."
+                                }
                             } else if (!uiState.settings.hasCredentialsConfigured) {
-                                "Tap to set up Master Password & 3×3 Pattern"
+                                "Blocking is paused. Tap to set your password and pattern."
                             } else {
-                                "Activate to guard timers, blocks, schedules & Settings"
+                                "Blocking is paused. Turn on to block your apps, sites, and Settings."
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = FocusColors.TextSecondary,
@@ -242,10 +319,10 @@ fun ShieldScreen(
                         checked = isManualLocked,
                         onCheckedChange = { targetEnabled ->
                             if (targetEnabled) {
-                                if (uiState.settings.hasCredentialsConfigured) {
-                                    showStrictWarning = true
-                                } else {
-                                    onOpenFullScreenCredentialsSetup()
+                                when {
+                                    !allCorePermissionsGranted -> showMissingPermissionsDialog = true
+                                    uiState.settings.hasCredentialsConfigured -> showStrictWarning = true
+                                    else -> onOpenFullScreenCredentialsSetup()
                                 }
                             } else {
                                 onRequestDisableStrictLock()
@@ -289,7 +366,7 @@ fun ShieldScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "Android allows uninstalling Sentinel until both Device Admin and Accessibility Service are enabled (works with VPN off).",
+                                    text = "Enable both Device Admin and Accessibility Service for tamper friction while Strict Lock is on (OS-level uninstall lock requires Device Owner setup).",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -667,8 +744,8 @@ fun ShieldScreen(
         // System Permissions Checklist
         item {
             SectionHeader(
-                title = "System Permissions",
-                subtitle = "Grant all 3 core layers for full protection (works with ProtonVPN & other VPNs)",
+                title = "System permissions",
+                subtitle = "Sentinel works completely offline with zero data sent anywhere. Grant all 3 core permissions for full protection.",
             )
         }
 
@@ -699,10 +776,18 @@ fun ShieldScreen(
         item {
             PermissionChecklistCard(
                 icon = Icons.Default.AdminPanelSettings,
-                title = "Device Admin",
-                subtitle = "Prevents impulsive uninstallation & alerts if revoked",
-                isGranted = uiState.permissions.deviceAdminGranted,
-                grantedLabel = "Active",
+                title = if (uiState.permissions.isDeviceOwner) {
+                    "Device Owner Mode"
+                } else {
+                    "Device Admin (Consumer Mode)"
+                },
+                subtitle = if (uiState.permissions.isDeviceOwner) {
+                    "OS-enforced uninstall lock active while Strict Lock is on"
+                } else {
+                    "Adds impulsive uninstall friction & revocation alerts (not OS-level Device Owner lock)"
+                },
+                isGranted = uiState.permissions.deviceAdminGranted || uiState.permissions.isDeviceOwner,
+                grantedLabel = if (uiState.permissions.isDeviceOwner) "Owner" else "Active",
                 missingLabel = "Required",
                 onClick = onOpenDeviceAdminSettings,
             )
@@ -721,15 +806,6 @@ fun ShieldScreen(
             )
         }
 
-        // Test Shield & Local Block Log
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(
-                title = "Diagnostics and recent blocks",
-                subtitle = "Check that your block screen works and see what Sentinel caught on this phone",
-            )
-        }
-
         item {
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -737,35 +813,96 @@ fun ShieldScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Dns,
+                                contentDescription = null,
+                                tint = if (uiState.settings.allowPublicDnsFallback) FocusColors.Amber else FocusColors.Indigo,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Public DNS Fallback (Opt-In)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                         Text(
-                            text = "Test block screen",
+                            text = "Off by default. Sentinel always prefers your active network's DNS (preserving carrier IPv6/NAT64/DNS64). Enable only if your network DNS fails: unresolved queries may then fall back to Cloudflare (1.1.1.1 / 2606:4700:4700::1111) or Google (8.8.8.8 / 2001:4860:4860::8888).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FocusColors.TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.settings.allowPublicDnsFallback,
+                        onCheckedChange = onTogglePublicDnsFallback,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = FocusColors.Amber,
+                            uncheckedThumbColor = FocusColors.TextSecondary,
+                            uncheckedTrackColor = FocusColors.HairlineBorder,
+                        ),
+                        modifier = Modifier.testTag("public_dns_fallback_switch"),
+                    )
+                }
+            }
+        }
+
+        // About & Local Block Log
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            SectionHeader(
+                title = "About and recent blocks",
+                subtitle = "App details, privacy promise, and what Sentinel caught on this phone",
+            )
+        }
+
+        item {
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp),
+                onClick = { showAboutDialog = true },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "About Sentinel",
+                        tint = FocusColors.Indigo,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "About Sentinel (v$appVersionName)",
                             style = MaterialTheme.typography.titleSmall,
                             color = FocusColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Opens a sample block screen right now so you can confirm it appears.",
+                            text = "Offline privacy promise, open-source credits, and thank-you notes",
                             style = MaterialTheme.typography.labelSmall,
                             color = FocusColors.TextSecondary,
                         )
                     }
-                    OutlinedButton(
-                        onClick = onTestShield,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.65f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "Test",
-                            color = FocusColors.Indigo,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = FocusColors.TextMuted,
+                    )
                 }
             }
         }
@@ -827,6 +964,137 @@ fun ShieldScreen(
 }
 
 @Composable
+private fun MissingPermissionsRequiredDialog(
+    usageAccessGranted: Boolean,
+    accessibilityGranted: Boolean,
+    deviceAdminGranted: Boolean,
+    onOpenUsageAccess: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onOpenDeviceAdmin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FocusColors.SurfaceCard,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Shield,
+                contentDescription = null,
+                tint = FocusColors.Amber,
+            )
+        },
+        title = {
+            Text(
+                text = "Grant permissions first",
+                color = FocusColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Turn on all 3 required permissions before turning on Sentinel Shield so you do not get locked out of Settings while setting up. Everything stays offline on your phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+                if (!usageAccessGranted) {
+                    OutlinedButton(
+                        onClick = onOpenUsageAccess,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.7f)),
+                    ) {
+                        Text("Enable Usage Access", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (!accessibilityGranted) {
+                    OutlinedButton(
+                        onClick = onOpenAccessibility,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.7f)),
+                    ) {
+                        Text("Enable Accessibility Service", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (!deviceAdminGranted) {
+                    OutlinedButton(
+                        onClick = onOpenDeviceAdmin,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.7f)),
+                    ) {
+                        Text("Enable Device Admin", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = FocusColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun AboutSentinelDialog(
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FocusColors.SurfaceCard,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Shield,
+                contentDescription = null,
+                tint = FocusColors.Indigo,
+            )
+        },
+        title = {
+            Text(
+                text = "About Sentinel",
+                color = FocusColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Thank you for using Sentinel. This app is built to help you take back your time and stay in charge of your phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextPrimary,
+                )
+                Text(
+                    text = "Offline & Private by Default: Sentinel has no Sentinel servers, accounts, or analytics. When Deep DNS Shield is active, Sentinel forwards non-blocked DNS queries only to your active network's DNS servers unless you explicitly opt in to Public DNS Fallback.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.Emerald,
+                )
+                Text(
+                    text = "Open-Source Credits & Thanks:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "• SlideGrid (legoninjago161514-a11y/15-puzzle-solver, MIT) for sliding tile puzzle mechanics\n" +
+                        "• Nikaalo (coding-king-sk/nikaalo-game, MIT) for Traffic Unblock levels & engine ideas\n" +
+                        "• 2048 Compose (vlibrovs/2048 by Vladyslav Librovskyi, MIT) for 2048 merge mechanics\n" +
+                        "• AndroidX, Jetpack Compose, Room, DataStore & Kotlin teams for the open-source tools powering Sentinel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = FocusColors.TextSecondary,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
+}
+
+@Composable
 private fun ScheduleTimeEditorDialog(
     schedule: FocusSchedule,
     onDismiss: () -> Unit,
@@ -873,8 +1141,13 @@ private fun ScheduleTimeEditorDialog(
                         onSave(schedule.copy(startHour = startHour, startMinute = 0, endHour = endHour, endMinute = 0))
                     }
                 },
+                enabled = startHour != endHour,
             ) {
-                Text("Save", color = FocusColors.Emerald, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Save",
+                    color = if (startHour != endHour) FocusColors.Emerald else FocusColors.TextMuted,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         },
         dismissButton = {
@@ -964,6 +1237,141 @@ private fun PermissionChecklistCard(
                 contentDescription = null,
                 tint = FocusColors.TextMuted,
             )
+        }
+    }
+}
+
+@Composable
+private fun StorageRecoveryModeCard(
+    recoveryTimer: com.sentinel.app.core.data.security.RecoveryTimerState,
+    onStart24HourRecovery: () -> Unit,
+    onCompleteRecoveryReset: () -> Unit,
+) {
+    var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var nowEpoch by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(recoveryTimer.isActive) {
+        while (recoveryTimer.isActive) {
+            nowElapsed = SystemClock.elapsedRealtime()
+            nowEpoch = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000L)
+        }
+    }
+
+    val remainingMs = RecoveryTimerEngine.remainingMs(recoveryTimer, nowElapsed, nowEpoch)
+    val progress = RecoveryTimerEngine.progressFraction(recoveryTimer, nowElapsed, nowEpoch)
+    val isTimerReady = RecoveryTimerEngine.isReadyToReset(recoveryTimer, nowElapsed, nowEpoch)
+
+    ShadcnCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("storage_recovery_card"),
+        borderColor = if (isTimerReady) FocusColors.Emerald.copy(alpha = 0.75f) else FocusColors.Rose.copy(alpha = 0.75f),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isTimerReady) Icons.Default.Timer else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = if (isTimerReady) FocusColors.Emerald else FocusColors.Rose,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Storage Recovery Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (isTimerReady) FocusColors.Emerald else FocusColors.Rose,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                StatusPill(
+                    text = when {
+                        isTimerReady -> "READY"
+                        recoveryTimer.isActive -> "24H TIMER"
+                        else -> "FAIL-SAFE"
+                    },
+                    accentColor = when {
+                        isTimerReady -> FocusColors.Emerald
+                        recoveryTimer.isActive -> FocusColors.Amber
+                        else -> FocusColors.Rose
+                    },
+                )
+            }
+
+            Text(
+                text = "Sentinel detected corrupted or unreadable settings storage and kept Strict Lock enabled to prevent a silent security reset. Your blocked apps, websites, and daily limits are stored separately and remain intact.",
+                style = MaterialTheme.typography.labelSmall,
+                color = FocusColors.TextSecondary,
+            )
+
+            when {
+                !recoveryTimer.isActive -> {
+                    Text(
+                        text = "To safely re-create your Master Password and 3×3 Pattern without weakening tamper protection, start the reboot-safe 24-hour recovery timer below.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FocusColors.TextPrimary,
+                    )
+                    OutlinedButton(
+                        onClick = onStart24HourRecovery,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("start_storage_recovery_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Amber.copy(alpha = 0.75f)),
+                    ) {
+                        Text(
+                            text = "Start 24-Hour Storage Recovery",
+                            color = FocusColors.Amber,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                !isTimerReady -> {
+                    Text(
+                        text = RecoveryTimerEngine.formatRemaining(remainingMs),
+                        style = MaterialTheme.typography.titleLarge.merge(TabularNumStyle),
+                        color = FocusColors.Amber,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    GradientProgressBar(progress = progress, height = 6.dp)
+                    Text(
+                        text = "Recovery progress is mirrored independently of settings storage and survives phone restarts and offline mode. Return here when the countdown finishes to set new credentials.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FocusColors.TextSecondary,
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "Your 24-hour waiting period is complete. Set a new Master Password, 3×3 Pattern, and Recovery Passcode to exit Storage Recovery Mode.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FocusColors.Emerald,
+                    )
+                    OutlinedButton(
+                        onClick = onCompleteRecoveryReset,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("complete_storage_recovery_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Emerald.copy(alpha = 0.8f)),
+                    ) {
+                        Text(
+                            text = "Set New Password & Pattern",
+                            color = FocusColors.Emerald,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
     }
 }

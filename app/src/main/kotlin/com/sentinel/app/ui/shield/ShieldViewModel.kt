@@ -25,6 +25,7 @@ private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
 
 @Immutable
 data class ShieldUiState(
+    val isSettingsLoaded: Boolean = false,
     val settings: FocusShieldSettings = FocusShieldSettings(),
     val permissions: SystemPermissionsStatus = SystemPermissionsStatus(),
     val todayBlockCount: Int = 0,
@@ -89,6 +90,7 @@ class ShieldViewModel(
         val recentLogs = values[8] as List<BlockLogEntry>
 
         ShieldUiState(
+            isSettingsLoaded = true,
             settings = settings,
             permissions = sysPerms.copy(
                 vpnRunning = vpnRunning,
@@ -181,6 +183,12 @@ class ShieldViewModel(
         }
     }
 
+    fun setAllowPublicDnsFallback(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAllowPublicDnsFallback(enabled)
+        }
+    }
+
     fun grantTemporaryUnlockWindow() {
         viewModelScope.launch {
             settingsRepository.grantTemporaryUnlockWindow()
@@ -190,6 +198,18 @@ class ShieldViewModel(
     fun recordGauntletLockout(untilElapsedMs: Long) {
         viewModelScope.launch {
             settingsRepository.setGauntletLockedUntil(untilElapsedMs)
+        }
+    }
+
+    fun recordGauntletFailedAttempt(maxAttempts: Int, lockoutDurationMs: Long) {
+        viewModelScope.launch {
+            settingsRepository.recordGauntletFailedAttempt(maxAttempts, lockoutDurationMs)
+        }
+    }
+
+    fun resetGauntletFailedAttempts() {
+        viewModelScope.launch {
+            settingsRepository.resetGauntletFailedAttempts()
         }
     }
 

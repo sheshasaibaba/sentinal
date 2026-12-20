@@ -4,9 +4,11 @@ import android.net.Network
 import com.sentinel.app.core.blocker.vpn.UpstreamSnapshot
 import com.sentinel.app.core.blocker.vpn.VpnDiagnostics
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.DataInputStream
 import java.io.EOFException
@@ -14,6 +16,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -22,13 +25,13 @@ import java.net.Socket
  * Single source of truth for starting DNS/VPN tuning constants (to be tuned from device baselines).
  */
 data class DnsTuning(
-    val perUpstreamTimeoutMs: Long = 1000L,
-    val totalQueryDeadlineMs: Long = 2500L,
+    val perUpstreamTimeoutMs: Long = 1500L,
+    val totalQueryDeadlineMs: Long = 3000L,
     val maxConcurrentForwards: Int = 32,
     val maxQueueWaitMs: Long = 500L,
     val cacheMaxEntries: Int = 256,
     val ttlMinSeconds: Int = 10,
-    val ttlMaxSeconds: Int = 300,
+    val ttlMaxSeconds: Int = DnsResponseCache.MAX_SERVED_LIFETIME_SEC,
     val negativeTtlSeconds: Int = 30,
     val tcpConnectTimeoutMs: Int = 1000,
     val tcpReadTimeoutMs: Int = 1500,
@@ -39,6 +42,23 @@ data class DnsTuning(
         val FALLBACK_DNS_SERVERS: List<InetAddress> = listOf(
             InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1)),
             InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8)),
+        )
+
+        val FALLBACK_IPV6_DNS_SERVERS: List<InetAddress> = listOf(
+            // 2606:4700:4700::1111 (Cloudflare)
+            InetAddress.getByAddress(
+                byteArrayOf(
+                    0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11,
+                ),
+            ),
+            // 2001:4860:4860::8888 (Google)
+            InetAddress.getByAddress(
+                byteArrayOf(
+                    0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88.toByte(), 0x88.toByte(),
+                ),
+            ),
         )
     }
 }
@@ -78,21 +98,23 @@ class AndroidSocketDnsTransport(
         payload: ByteArray,
         timeoutMs: Int,
         maxReceiveBytes: Int,
-    ): ByteArray? {
+    ): ByteArray? = withContext(Dispatchers.IO) {
         val socket = DatagramSocket()
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) runCatching { socket.close() }
         }
-        return try {
+        try {
             socket.use { s ->
-                if (!protectDatagramSocket(s)) return null
+                if (!protectDatagramSocket(s)) return@withContext null
                 try {
                     network.bindSocket(s)
                 } catch (_: IOException) {
-                    return null
+                    return@withContext null
                 }
                 s.soTimeout = timeoutMs.coerceAtLeast(100)
-                val outPacket = DatagramPacket(payload, payload.size, server, DnsPacketParser.DNS_PORT)
+                // Connect UDP socket so kernel filters spoofed sources and surfaces ICMP errors immediately.
+                s.connect(server, DnsPacketParser.DNS_PORT)
+                val outPacket = DatagramPacket(payload, payload.size)
                 s.send(outPacket)
 
                 val buf = ByteArray(maxReceiveBytes)
@@ -115,18 +137,18 @@ class AndroidSocketDnsTransport(
         payload: ByteArray,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
-    ): ByteArray? {
+    ): ByteArray? = withContext(Dispatchers.IO) {
         val socket = Socket()
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) runCatching { socket.close() }
         }
-        return try {
+        try {
             socket.use { s ->
-                if (!protectStreamSocket(s)) return null
+                if (!protectStreamSocket(s)) return@withContext null
                 try {
                     network.bindSocket(s)
                 } catch (_: IOException) {
-                    return null
+                    return@withContext null
                 }
                 s.soTimeout = readTimeoutMs.coerceAtLeast(100)
                 s.connect(InetSocketAddress(server, DnsPacketParser.DNS_PORT), connectTimeoutMs.coerceAtLeast(100))
@@ -178,7 +200,20 @@ class AndroidSocketDnsTransport(
 
 /**
  * Bounded, deadline-enforced DNS forwarder supporting network-bound sockets,
- * response validation, one retry on network generation change, and one TCP-53 retry on TC=1.
+ * response validation, one retry on network generation change, and one upstream TCP-53 retry on TC=1.
+ *
+ * DNS server priority & privacy:
+ * - Always prefers the active underlying network's configured DNS servers first (preserving
+ *   ISP/enterprise/carrier NAT64/DNS64 resolution).
+ * - Public fallback resolvers (Cloudflare / Google IPv4 or IPv6) are OPT-IN (disabled by default).
+ *   They are queried ONLY when [allowPublicFallback] returns true AND either the network reports
+ *   no valid DNS servers or all configured network servers fail within [DnsTuning.maxServerAttempts].
+ * - When [allowPublicFallback] returns false (the default), Sentinel never silently sends DNS
+ *   queries to third-party public resolvers; if configured network DNS fails, forwarding returns
+ *   null so the VPN returns SERVFAIL.
+ * - Note on IPv6-only NAT64/DNS64 networks: public IPv6 resolvers cannot synthesize carrier
+ *   NAT64 AAAA records; they are strictly an opt-in last-resort fallback for native IPv6
+ *   destinations when the carrier's DNS64 server is unreachable.
  */
 class DnsUpstreamForwarder<N>(
     private val transport: DnsUpstreamTransport<N>,
@@ -186,6 +221,8 @@ class DnsUpstreamForwarder<N>(
     private val diagnostics: VpnDiagnostics = VpnDiagnostics(),
     private val tuning: DnsTuning = DnsTuning(),
     private val fallbackServers: List<InetAddress> = DnsTuning.FALLBACK_DNS_SERVERS,
+    private val fallbackIpv6Servers: List<InetAddress> = DnsTuning.FALLBACK_IPV6_DNS_SERVERS,
+    private val allowPublicFallback: () -> Boolean = { false },
 ) {
     private val semaphore = Semaphore(tuning.maxConcurrentForwards)
 
@@ -235,13 +272,32 @@ class DnsUpstreamForwarder<N>(
         deliveryLimitBytes: Int,
     ): ByteArray? {
         val network = snapshot.network ?: return null
+        val configuredServers = LinkedHashSet<InetAddress>(snapshot.orderedDnsServers)
+        val isIpv6OnlyDns = configuredServers.isNotEmpty() &&
+            configuredServers.all { it is Inet6Address }
         val servers = LinkedHashSet<InetAddress>().apply {
-            addAll(snapshot.orderedDnsServers)
-            addAll(fallbackServers)
+            addAll(configuredServers)
+            if (allowPublicFallback()) {
+                when {
+                    isIpv6OnlyDns -> addAll(fallbackIpv6Servers)
+                    configuredServers.isEmpty() -> {
+                        // When LinkProperties reports no DNS servers yet, include both IPv4 and IPv6
+                        // fallbacks so IPv6-only networks are not stuck retrying IPv4-only addresses.
+                        fallbackServers.firstOrNull()?.let(::add)
+                        fallbackIpv6Servers.firstOrNull()?.let(::add)
+                        addAll(fallbackServers)
+                        addAll(fallbackIpv6Servers)
+                    }
+                    else -> addAll(fallbackServers)
+                }
+            }
         }.take(tuning.maxServerAttempts)
 
         for (server in servers) {
             diagnostics.upstreamAttempts.incrementAndGet()
+            if (server !in configuredServers) {
+                diagnostics.publicFallbackAttempts.incrementAndGet()
+            }
             val udpResp = transport.sendUdp(
                 network = network,
                 server = server,

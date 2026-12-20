@@ -60,7 +60,7 @@ fun NeonPulseLockGame(
     onCompleted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val totalLocks = 5
+    val totalLocks = 6
     val haptics = LocalHapticFeedback.current
     val rng = remember { SecureRandom() }
     val latestOnCompleted by rememberUpdatedState(onCompleted)

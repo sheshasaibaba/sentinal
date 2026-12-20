@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +47,10 @@ import com.sentinel.app.ui.theme.GradientButton
 import com.sentinel.app.ui.theme.GradientProgressBar
 import com.sentinel.app.ui.theme.StatusPill
 import com.sentinel.app.ui.theme.TabularNumStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Dual anti-abuse credential recovery modal opened from Layer 1 or Layer 2:
@@ -63,6 +67,8 @@ fun CredentialRecoveryDialog(
     onDismiss: () -> Unit,
 ) {
     var keyInput by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var keyError by remember { mutableStateOf<String?>(null) }
 
     var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -161,15 +167,23 @@ fun CredentialRecoveryDialog(
                         }
                         GradientButton(
                             onClick = {
-                                if (verifyRecoveryKey(keyInput)) {
-                                    onRecoveryAuthorized()
-                                } else {
-                                    keyError = "Invalid Recovery Passcode."
+                                if (isVerifying) return@GradientButton
+                                isVerifying = true
+                                val candidate = keyInput
+                                scope.launch {
+                                    val matched = withContext(Dispatchers.Default) { verifyRecoveryKey(candidate) }
+                                    isVerifying = false
+                                    if (matched) {
+                                        onRecoveryAuthorized()
+                                    } else {
+                                        keyError = "Invalid Recovery Passcode."
+                                    }
                                 }
                             },
+                            enabled = !isVerifying,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Verify Passcode & Reset", fontWeight = FontWeight.SemiBold)
+                            Text(if (isVerifying) "Verifying…" else "Verify Passcode & Reset", fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         Text(

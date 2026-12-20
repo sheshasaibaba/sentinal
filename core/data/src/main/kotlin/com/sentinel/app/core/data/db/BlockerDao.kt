@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.sentinel.app.core.data.model.BlockedTargetType
 import kotlinx.coroutines.flow.Flow
 
@@ -21,8 +22,80 @@ interface BlockerDao {
     @Query("SELECT * FROM app_limits")
     suspend fun getAllAppLimitsSnapshot(): List<AppLimitEntity>
 
+    @Query("SELECT * FROM app_limits WHERE packageName = :packageName LIMIT 1")
+    suspend fun getAppLimit(packageName: String): AppLimitEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAppLimit(entity: AppLimitEntity)
+
+    @Query(
+        "UPDATE app_limits SET usedMinutesToday = :usedMinutesToday, " +
+            "lastResetDate = :lastResetDate, isBlocked = :isBlocked " +
+            "WHERE packageName = :packageName",
+    )
+    suspend fun updateAppLimitUsage(
+        packageName: String,
+        usedMinutesToday: Int,
+        lastResetDate: String,
+        isBlocked: Boolean,
+    ): Int
+
+    @Transaction
+    suspend fun setAppLimitAtomic(
+        packageName: String,
+        appName: String,
+        dailyLimitMinutes: Int,
+        usedMinutesToday: Int,
+        todayDate: String,
+    ) {
+        val safeLimit = dailyLimitMinutes.coerceAtLeast(0)
+        val existing = getAppLimit(packageName)
+        val carriedUsage = if (existing != null && existing.lastResetDate >= todayDate) {
+            existing.usedMinutesToday
+        } else {
+            0
+        }
+        val used = maxOf(usedMinutesToday, carriedUsage).coerceAtLeast(0)
+        upsertAppLimit(
+            AppLimitEntity(
+                packageName = packageName,
+                appName = appName,
+                dailyLimitMinutes = safeLimit,
+                usedMinutesToday = used,
+                lastResetDate = maxOf(todayDate, existing?.lastResetDate ?: todayDate),
+                isBlocked = safeLimit == 0 || used >= safeLimit,
+            ),
+        )
+    }
+
+    @Transaction
+    suspend fun syncDailyAppUsageAtomic(
+        usageMinutesByPackage: Map<String, Int>,
+        todayDate: String,
+    ) {
+        val currentLimits = getAllAppLimitsSnapshot()
+        for (entity in currentLimits) {
+            // ISO dates compare lexicographically; only roll forward so moving the system clock
+            // backwards cannot reset today's consumed allowance.
+            val isNewDay = todayDate > entity.lastResetDate
+            val reportedMinutes = usageMinutesByPackage[entity.packageName] ?: 0
+            val nextUsed = if (isNewDay) {
+                reportedMinutes.coerceAtLeast(0)
+            } else {
+                maxOf(entity.usedMinutesToday, reportedMinutes).coerceAtLeast(0)
+            }
+            val nextBlocked = entity.dailyLimitMinutes == 0 || nextUsed >= entity.dailyLimitMinutes
+            if (isNewDay || nextUsed != entity.usedMinutesToday || nextBlocked != entity.isBlocked) {
+                // Use UPDATE rather than REPLACE so concurrently deleted rows are never resurrected.
+                updateAppLimitUsage(
+                    packageName = entity.packageName,
+                    usedMinutesToday = nextUsed,
+                    lastResetDate = maxOf(todayDate, entity.lastResetDate),
+                    isBlocked = nextBlocked,
+                )
+            }
+        }
+    }
 
     @Query("DELETE FROM app_limits WHERE packageName = :packageName")
     suspend fun deleteAppLimit(packageName: String)
@@ -36,6 +109,9 @@ interface BlockerDao {
 
     @Query("SELECT COUNT(*) FROM blocked_targets")
     suspend fun countBlockedTargets(): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM blocked_targets WHERE LOWER(value) = LOWER(:value) AND type = :type)")
+    suspend fun existsTargetIgnoreCase(value: String, type: BlockedTargetType): Boolean
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertBlockedTarget(entity: BlockedTargetEntity): Long

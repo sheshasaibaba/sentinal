@@ -1,6 +1,7 @@
 package com.sentinel.app.ui.apps
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,12 +10,15 @@ import com.sentinel.app.core.data.repository.BlocklistRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
 import com.sentinel.app.util.InstalledAppInfo
 import com.sentinel.app.util.InstalledAppsProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class AppTimerChangePolicy {
     ALLOW_DIRECT,
@@ -85,7 +89,7 @@ class AppsViewModel(
             .map { app -> AppRowItem(app = app, limit = limitsByPkg[app.packageName]) }
             .sortedWith(
                 compareByDescending<AppRowItem> { it.limit != null }
-                    .thenBy { it.app.appName.lowercase() },
+                    .thenBy { it.app.appName.lowercase(Locale.ROOT) },
             )
 
         AppsUiState(
@@ -94,18 +98,27 @@ class AppsViewModel(
             apps = filtered,
             isStrictLockEnabled = settings.isEffectiveStrictLockActive(),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = AppsUiState(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppsUiState(),
+        )
 
     init {
+        refreshInstalledApps(forceRefresh = false)
+    }
+
+    fun refreshInstalledApps(forceRefresh: Boolean = true) {
         viewModelScope.launch {
-            installedAppsFlow.value = installedAppsProvider.loadLaunchableApps()
+            installedAppsFlow.value = installedAppsProvider.loadLaunchableApps(forceRefresh = forceRefresh)
             loadingFlow.value = false
         }
     }
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? =
+        installedAppsProvider.loadAppIcon(packageName)
 
     fun updateSearchQuery(query: String) {
         searchQueryFlow.value = query

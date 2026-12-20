@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +75,7 @@ fun AppsScreen(
     onSearchQueryChange: (String) -> Unit,
     onSaveLimit: (packageName: String, appName: String, newLimitMinutes: Int, requiresGauntlet: Boolean) -> Unit,
     onDeleteLimit: (packageName: String, requiresGauntlet: Boolean) -> Unit,
+    loadAppIcon: suspend (String) -> ImageBitmap? = { null },
     modifier: Modifier = Modifier,
 ) {
     var selectedItem by remember { mutableStateOf<AppRowItem?>(null) }
@@ -157,6 +160,7 @@ fun AppsScreen(
                 items(uiState.apps, key = { it.app.packageName }) { item ->
                     AppTimerRow(
                         item = item,
+                        loadAppIcon = loadAppIcon,
                         onClick = { selectedItem = item },
                     )
                 }
@@ -267,9 +271,15 @@ fun AppsScreen(
 @Composable
 private fun AppTimerRow(
     item: AppRowItem,
+    loadAppIcon: suspend (String) -> ImageBitmap?,
     onClick: () -> Unit,
 ) {
     val limit = item.limit
+    val iconBitmap by produceState(initialValue = item.app.icon, key1 = item.app.packageName) {
+        if (value == null) {
+            value = loadAppIcon(item.app.packageName)
+        }
+    }
     ShadcnCard(
         modifier = Modifier.fillMaxWidth(),
         borderColor = if (limit != null) FocusColors.Indigo.copy(alpha = 0.45f) else FocusColors.HairlineBorder,
@@ -281,9 +291,10 @@ private fun AppTimerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (item.app.icon != null) {
+            val resolvedIcon = iconBitmap
+            if (resolvedIcon != null) {
                 Image(
-                    bitmap = item.app.icon,
+                    bitmap = resolvedIcon,
                     contentDescription = item.app.appName,
                     modifier = Modifier
                         .size(42.dp)
@@ -459,10 +470,16 @@ private fun AppTimerBottomSheetContent(
             value = customInput,
             onValueChange = { raw ->
                 val digits = raw.filter { it.isDigit() }.take(4)
-                customInput = digits
-                digits.toIntOrNull()?.let { selectedMinutes = it }
+                val parsed = digits.toIntOrNull()
+                if (parsed != null) {
+                    val clamped = parsed.coerceAtMost(1440)
+                    customInput = clamped.toString()
+                    selectedMinutes = clamped
+                } else {
+                    customInput = ""
+                }
             },
-            label = { Text("Custom daily minutes", color = FocusColors.TextSecondary) },
+            label = { Text("Custom daily minutes (0–1440)", color = FocusColors.TextSecondary) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             shape = RoundedCornerShape(12.dp),
@@ -477,6 +494,7 @@ private fun AppTimerBottomSheetContent(
 
         GradientButton(
             onClick = { onSave(selectedMinutes) },
+            enabled = customInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (willTriggerGauntletOnSave) {

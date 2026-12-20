@@ -109,10 +109,19 @@ class DnsUpstreamForwarderTest {
         // Wrong ID / garbage -> rejected and returns null (caller sends SERVFAIL)
         val onlineForwarder = DnsUpstreamForwarder(
             transport,
-            { UpstreamSnapshot("wifi0", listOf(InetAddress.getByAddress(byteArrayOf(1, 1, 1, 1))), 1L) },
+            {
+                UpstreamSnapshot(
+                    "wifi0",
+                    listOf(
+                        InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 1)),
+                        InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 2)),
+                    ),
+                    1L,
+                )
+            },
         )
         assertNull(onlineForwarder.forward(query, dnsBytes, 1472))
-        assertEquals(2, calls.get()) // maxServerAttempts = 2
+        assertEquals(2, calls.get()) // maxServerAttempts = 2 across configured network DNS servers
     }
 
     @Test

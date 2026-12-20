@@ -6,8 +6,6 @@ import com.sentinel.app.ui.gauntlet.CaptchaGenerator
 import com.sentinel.app.ui.gauntlet.GauntletGameLineup
 import com.sentinel.app.ui.gauntlet.MediumChallenge
 import com.sentinel.app.ui.gauntlet.MemoryMatchLogic
-import com.sentinel.app.ui.gauntlet.MiniMinesweeperLogic
-import com.sentinel.app.ui.gauntlet.MiniMinesweeperState
 import com.sentinel.app.ui.gauntlet.MiniSudokuLogic
 import com.sentinel.app.ui.gauntlet.SchulteGridLogic
 import com.sentinel.app.ui.gauntlet.SlidingPuzzleLogic
@@ -16,6 +14,7 @@ import com.sentinel.app.ui.gauntlet.StroopConflictLogic
 import com.sentinel.app.ui.gauntlet.SwipeDir
 import com.sentinel.app.ui.gauntlet.Tile2048Logic
 import com.sentinel.app.ui.gauntlet.TrafficUnblockBoard
+import com.sentinel.app.ui.gauntlet.WordUnscrambleLogic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -107,24 +106,21 @@ class FocusShieldGauntletLogicTest {
     }
 
     @Test
-    fun `minesweeper guarantees safe first tap, flags cells, and clears when all safe cells revealed`() {
-        val rng = Random(123)
-        val afterFirst = MiniMinesweeperLogic.reveal(MiniMinesweeperState(), index = 12, random = rng)
-        assertTrue(afterFirst.initialized)
-        assertFalse(afterFirst.hitMine)
-        assertTrue(afterFirst.cells[12].revealed)
-        assertFalse(afterFirst.cells[12].hasMine)
-        assertEquals(5, afterFirst.cells.count { it.hasMine })
-
-        // Reveal every remaining safe cell -> board is cleared
-        var state = afterFirst
-        for (cell in state.cells) {
-            if (!cell.hasMine && !cell.revealed) {
-                state = MiniMinesweeperLogic.reveal(state, cell.index, rng)
+    fun `word unscramble generates scrambled rounds and validates solved letter order`() {
+        val rounds = WordUnscrambleLogic.generateRounds(count = 4, random = Random(123))
+        assertEquals(4, rounds.size)
+        for (round in rounds) {
+            assertFalse(round.scrambledLetters.joinToString("") == round.targetWord)
+            // Build exact index sequence matching targetWord
+            val used = BooleanArray(round.scrambledLetters.size)
+            val indices = round.targetWord.map { ch ->
+                val idx = round.scrambledLetters.indices.first { !used[it] && round.scrambledLetters[it] == ch }
+                used[idx] = true
+                idx
             }
+            assertTrue(WordUnscrambleLogic.isWordSolved(round, indices))
+            assertFalse(WordUnscrambleLogic.isWordSolved(round, indices.reversed()))
         }
-        assertTrue(state.isCleared)
-        assertFalse(state.hitMine)
     }
 
     @Test

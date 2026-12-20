@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,14 +109,16 @@ fun OnboardingFlowScreen(
     ) -> Unit,
 ) {
     val context = LocalContext.current
-    var page by remember { mutableIntStateOf(1) }
+    // Preserve non-secret navigation state and recovery key across rotation / permission dialogs.
+    // Plaintext password/pattern stay in memory-only `remember` (never persisted to savedInstanceState).
+    var page by rememberSaveable { mutableIntStateOf(1) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var firstPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
     var confirmedPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
-    val recoveryKey = remember { RecoveryKeyGenerator.generate() }
-    var skippedCredentials by remember { mutableStateOf(false) }
-    var includeSudokuChoice by remember { mutableStateOf<Boolean?>(null) }
+    val recoveryKey = rememberSaveable { RecoveryKeyGenerator.generate() }
+    var skippedCredentials by rememberSaveable { mutableStateOf(false) }
+    var includeSudokuChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
     val finishOnboarding: () -> Unit = {
         MotivationNotifier.sendOnboardingBriefing(context)
@@ -140,6 +145,8 @@ fun OnboardingFlowScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
             // Top 7-step minimalist progress bar
@@ -324,7 +331,7 @@ private fun WelcomePurposePage(
             )
 
             Text(
-                text = "Sentinel blocks distracting apps and websites on your phone, and adds real steps before you can turn your blocks off.",
+                text = "Sentinel blocks distracting apps and websites on your phone, and adds real steps before you can turn your blocks off. It works completely offline with no internet required and never sends your data anywhere.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = FocusColors.TextSecondary,
                 textAlign = TextAlign.Center,
@@ -335,8 +342,8 @@ private fun WelcomePurposePage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                StatusPill(text = "Stays on your phone", accentColor = FocusColors.Emerald)
-                StatusPill(text = "No tracking", accentColor = FocusColors.Indigo)
+                StatusPill(text = "Works offline", accentColor = FocusColors.Emerald)
+                StatusPill(text = "Zero data sent", accentColor = FocusColors.Indigo)
                 StatusPill(text = "No VPN needed", accentColor = FocusColors.Violet)
             }
         }
@@ -380,7 +387,7 @@ private fun FeaturesPurposePage(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Everything runs right on your phone. Sentinel has no servers, no account, and collects no data.",
+                text = "Sentinel works completely offline without internet, has no servers or accounts, and never sends your data anywhere. These permissions stay strictly on your phone so you can grant them with peace of mind.",
                 style = MaterialTheme.typography.bodySmall,
                 color = FocusColors.TextSecondary,
             )
@@ -395,12 +402,12 @@ private fun FeaturesPurposePage(
             FeatureReasonCard(
                 icon = Icons.Default.PrivacyTip,
                 title = "App, browser & Settings guard (Accessibility)",
-                purpose = "Blocks websites in your browsers, stops you from reinstalling blocked apps on Google Play, and keeps you from turning off Sentinel in Settings while locked.",
+                purpose = "Blocks distracting apps when you open them, blocks websites in your browsers, and keeps you from turning off Sentinel in Settings while locked.",
             )
             FeatureReasonCard(
                 icon = Icons.Default.AdminPanelSettings,
-                title = "Uninstall protection (Device Admin)",
-                purpose = "Keeps Android from letting you uninstall Sentinel while Strict Lock is on.",
+                title = "Uninstall friction (Device Admin)",
+                purpose = "Adds an extra deactivation step before uninstall while Strict Lock is on (full OS uninstall lock requires Device Owner setup). Everything stays offline on your device.",
             )
             FeatureReasonCard(
                 icon = Icons.Default.VpnLock,

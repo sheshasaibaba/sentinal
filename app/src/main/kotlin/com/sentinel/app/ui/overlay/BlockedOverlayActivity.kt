@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sentinel.app.BlockerApplication
 import com.sentinel.app.MainActivity
 import com.sentinel.app.R
+import com.sentinel.app.core.blocker.BlockerRuntimeBridge
 import com.sentinel.app.core.blocker.accessibility.BlockerAccessibilityService
 import com.sentinel.app.core.data.model.FocusShieldSettings
 import com.sentinel.app.ui.theme.FocusColors
@@ -91,14 +93,20 @@ class BlockedOverlayActivity : ComponentActivity() {
     }
 
     private fun returnToBrowserSafeTab(browserPkg: String) {
-        val safeIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse(BlockerAccessibilityService.SAFE_BROWSER_REDIRECT_URL),
-        ).apply {
-            setPackage(browserPkg)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // BlockerAccessibilityService already switched the browser onto 1 safe tab before showing
+        // this overlay. Re-launch/resume the browser task instead of firing a second ACTION_VIEW
+        // intent so we never open a duplicate second tab.
+        val resumeIntent = packageManager.getLaunchIntentForPackage(browserPkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
-        runCatching { startActivity(safeIntent) }
+        if (resumeIntent != null) {
+            runCatching { startActivity(resumeIntent) }
+        }
+        finish()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
         finish()
     }
 
@@ -114,8 +122,11 @@ class BlockedOverlayActivity : ComponentActivity() {
         val settingsRepo = (application as BlockerApplication).container.settingsRepository
 
         setContent {
+            val initialSettings = remember {
+                BlockerRuntimeBridge.latestSettings.get() ?: FocusShieldSettings()
+            }
             val settings by settingsRepo.settings.collectAsStateWithLifecycle(
-                initialValue = FocusShieldSettings(),
+                initialValue = initialSettings,
             )
             FocusShieldTheme {
                 BackHandler { goHome() }

@@ -2,6 +2,7 @@ package com.sentinel.app.core.data.schedule
 
 import com.sentinel.app.core.data.model.FocusSchedule
 import java.time.LocalDateTime
+import java.util.Locale
 
 /**
  * Pure, unit-testable evaluator for recurring Focus Profiles.
@@ -16,6 +17,7 @@ object FocusScheduleEvaluator {
         minuteOfDay: Int,  // 0 .. 1439
     ): Boolean {
         if (!schedule.enabled || schedule.daysOfWeek.isEmpty()) return false
+        if (dayOfWeekIso !in 1..7 || minuteOfDay !in 0..1439) return false
         val startMin = schedule.startHour * 60 + schedule.startMinute
         val endMin = schedule.endHour * 60 + schedule.endMinute
         if (startMin == endMin) return false
@@ -52,8 +54,8 @@ object FocusScheduleEvaluator {
     ): Boolean = activeSchedule(schedules, now) != null
 
     fun formatWindow(schedule: FocusSchedule): String {
-        val start = "%02d:%02d".format(schedule.startHour, schedule.startMinute)
-        val end = "%02d:%02d".format(schedule.endHour, schedule.endMinute)
+        val start = "%02d:%02d".format(Locale.US, schedule.startHour, schedule.startMinute)
+        val end = "%02d:%02d".format(Locale.US, schedule.endHour, schedule.endMinute)
         return "$start – $end"
     }
 

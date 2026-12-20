@@ -26,6 +26,7 @@ data class BlocksUiState(
     val detectedBrowsers: List<DetectedBrowserInfo> = emptyList(),
     val customBrowserPackages: Set<String> = emptySet(),
     val blockUnsupportedBrowsers: Boolean = false,
+    val isAdultContentBlockEnabled: Boolean = true,
     val isStrictLockEnabled: Boolean = false,
     val feedbackMessage: String? = null,
 )
@@ -56,6 +57,7 @@ class BlocksViewModel(
             detectedBrowsers = browsers,
             customBrowserPackages = settings.customBrowserPackages,
             blockUnsupportedBrowsers = settings.blockUnsupportedBrowsers,
+            isAdultContentBlockEnabled = settings.isAdultContentBlockEnabled,
             isStrictLockEnabled = settings.isEffectiveStrictLockActive(),
             feedbackMessage = feedback,
         )
@@ -129,6 +131,17 @@ class BlocksViewModel(
                 "Unsupported browsers will now be blocked automatically."
             } else {
                 "Unsupported browser blocking disabled."
+            }
+        }
+    }
+
+    fun setAdultContentBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAdultContentBlockEnabled(enabled)
+            feedbackFlow.value = if (enabled) {
+                "Adult content blocking is on."
+            } else {
+                "Adult content blocking turned off."
             }
         }
     }

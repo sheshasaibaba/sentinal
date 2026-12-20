@@ -1,6 +1,7 @@
 package com.sentinel.app.core.data.security
 
 import java.security.SecureRandom
+import java.util.Locale
 
 /**
  * Generates and normalizes 16-character offline Recovery Passcodes (`XXXX-XXXX-XXXX-XXXX`).
@@ -21,7 +22,7 @@ object RecoveryKeyGenerator {
     }
 
     fun normalize(input: String): String =
-        input.trim().uppercase().replace("-", "").replace(" ", "")
+        input.trim().uppercase(Locale.ROOT).replace("-", "").replace(" ", "")
 }
 
 /**
@@ -33,6 +34,8 @@ data class RecoveryTimerState(
     val accumulatedMs: Long = 0L,
     val lastAnchorElapsedMs: Long = 0L,
     val lastAnchorEpochMs: Long = 0L,
+    /** Cumulative wall-clock credit already granted across reboots in this recovery session. */
+    val rebootWallCreditUsedMs: Long = 0L,
 )
 
 /**
@@ -40,18 +43,20 @@ data class RecoveryTimerState(
  * - Same boot: advances strictly via `SystemClock.elapsedRealtime()` so changing the wall clock
  *   forward or backward has ZERO effect.
  * - Across a reboot (`nowElapsedMs < lastAnchorElapsedMs`): preserves all previously accumulated
- *   progress and credits elapsed boot + bounded power-off wall time (capped at 12h per reboot so
- *   a single clock-jump + reboot cannot bypass the 24h wait, while normal restarts never lose time).
+ *   progress and credits either monotonic uptime since boot (`nowElapsedMs`) or bounded wall-clock
+ *   power-off time. Wall-clock credit is capped **cumulatively** across the entire recovery session
+ *   ([MAX_TOTAL_REBOOT_WALL_CREDIT_MS]) so repeated clock-jump + reboot cycles cannot bypass the 24h wait.
  */
 object RecoveryTimerEngine {
     const val RECOVERY_DURATION_MS: Long = 24L * 60L * 60L * 1000L
-    const val MAX_REBOOT_GAP_CREDIT_MS: Long = 12L * 60L * 60L * 1000L
+    const val MAX_TOTAL_REBOOT_WALL_CREDIT_MS: Long = 4L * 60L * 60L * 1000L
 
     fun start(nowElapsedMs: Long, nowEpochMs: Long): RecoveryTimerState = RecoveryTimerState(
         isActive = true,
         accumulatedMs = 0L,
         lastAnchorElapsedMs = nowElapsedMs,
         lastAnchorEpochMs = nowEpochMs,
+        rebootWallCreditUsedMs = 0L,
     )
 
     fun advance(
@@ -60,20 +65,31 @@ object RecoveryTimerEngine {
         nowEpochMs: Long,
     ): RecoveryTimerState {
         if (!state.isActive) return state
-        val delta = if (nowElapsedMs >= state.lastAnchorElapsedMs) {
+        val safeNowElapsed = nowElapsedMs.coerceAtLeast(0L)
+        var nextRebootWallUsed = state.rebootWallCreditUsedMs.coerceIn(0L, MAX_TOTAL_REBOOT_WALL_CREDIT_MS)
+        val delta = if (safeNowElapsed >= state.lastAnchorElapsedMs) {
             // Same boot: pure monotonic elapsed time (100% immune to wall-clock edits)
-            nowElapsedMs - state.lastAnchorElapsedMs
+            safeNowElapsed - state.lastAnchorElapsedMs
         } else {
-            // Device rebooted: elapsedRealtime restarted from 0. Keep all prior accumulatedMs and
-            // credit bounded wall-clock power-off time or uptime since boot, whichever is larger.
+            // Device rebooted: elapsedRealtime restarted from 0. Keep all prior accumulatedMs.
+            // Credit monotonic uptime since boot, or bounded cumulative wall-clock power-off time.
             val wallDelta = (nowEpochMs - state.lastAnchorEpochMs).coerceAtLeast(0L)
-            maxOf(nowElapsedMs, wallDelta.coerceAtMost(MAX_REBOOT_GAP_CREDIT_MS))
+            val remainingWallBudget = (MAX_TOTAL_REBOOT_WALL_CREDIT_MS - nextRebootWallUsed).coerceAtLeast(0L)
+            val boundedWallCredit = wallDelta.coerceAtMost(remainingWallBudget)
+            if (safeNowElapsed >= boundedWallCredit) {
+                // Pure monotonic uptime since boot — consumes zero wall-clock budget.
+                safeNowElapsed
+            } else {
+                nextRebootWallUsed += boundedWallCredit
+                boundedWallCredit
+            }
         }
         val nextAccumulated = (state.accumulatedMs + delta).coerceIn(0L, RECOVERY_DURATION_MS)
         return state.copy(
             accumulatedMs = nextAccumulated,
-            lastAnchorElapsedMs = nowElapsedMs,
+            lastAnchorElapsedMs = safeNowElapsed,
             lastAnchorEpochMs = nowEpochMs,
+            rebootWallCreditUsedMs = nextRebootWallUsed,
         )
     }
 
@@ -108,6 +124,6 @@ object RecoveryTimerEngine {
         val hours = totalSec / 3600L
         val minutes = (totalSec % 3600L) / 60L
         val seconds = totalSec % 60L
-        return "%02dh %02dm %02ds".format(hours, minutes, seconds)
+        return "%02dh %02dm %02ds".format(Locale.US, hours, minutes, seconds)
     }
 }

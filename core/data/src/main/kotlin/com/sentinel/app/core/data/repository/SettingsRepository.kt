@@ -22,9 +22,15 @@ interface SettingsRepository {
     )
     suspend fun grantTemporaryUnlockWindow(durationMs: Long = FocusShieldSettings.TEMP_UNLOCK_WINDOW_MS)
     suspend fun setGauntletLockedUntil(untilElapsedMs: Long)
+    suspend fun recordGauntletFailedAttempt(maxAttempts: Int, lockoutDurationMs: Long): Long
+    suspend fun resetGauntletFailedAttempts()
+    suspend fun hasSeededDefaults(): Boolean
+    suspend fun markDefaultsSeeded()
     suspend fun addCustomBrowser(packageName: String)
     suspend fun removeCustomBrowser(packageName: String)
     suspend fun setBlockUnsupportedBrowsers(enabled: Boolean)
+    suspend fun setAdultContentBlockEnabled(enabled: Boolean)
+    suspend fun setAllowPublicDnsFallback(enabled: Boolean)
     suspend fun startRecoveryTimer()
     suspend fun checkpointRecoveryTimer()
     suspend fun updateSchedule(schedule: FocusSchedule)
@@ -73,6 +79,23 @@ class DataStoreSettingsRepository(
         dataStore.setGauntletLockedUntil(untilElapsedMs)
     }
 
+    override suspend fun recordGauntletFailedAttempt(maxAttempts: Int, lockoutDurationMs: Long): Long =
+        dataStore.recordGauntletFailedAttempt(
+            maxAttempts = maxAttempts,
+            lockoutDurationMs = lockoutDurationMs,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+        )
+
+    override suspend fun resetGauntletFailedAttempts() {
+        dataStore.resetGauntletFailedAttempts()
+    }
+
+    override suspend fun hasSeededDefaults(): Boolean = dataStore.hasSeededDefaults()
+
+    override suspend fun markDefaultsSeeded() {
+        dataStore.markDefaultsSeeded()
+    }
+
     override suspend fun addCustomBrowser(packageName: String) {
         dataStore.addCustomBrowser(packageName)
     }
@@ -83,6 +106,14 @@ class DataStoreSettingsRepository(
 
     override suspend fun setBlockUnsupportedBrowsers(enabled: Boolean) {
         dataStore.setBlockUnsupportedBrowsers(enabled)
+    }
+
+    override suspend fun setAdultContentBlockEnabled(enabled: Boolean) {
+        dataStore.setAdultContentBlockEnabled(enabled)
+    }
+
+    override suspend fun setAllowPublicDnsFallback(enabled: Boolean) {
+        dataStore.setAllowPublicDnsFallback(enabled)
     }
 
     override suspend fun startRecoveryTimer() {

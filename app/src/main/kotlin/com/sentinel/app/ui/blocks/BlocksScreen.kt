@@ -42,6 +42,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,11 +74,21 @@ fun BlocksScreen(
     onAddCustomBrowser: (packageName: String, label: String) -> Unit = { _, _ -> },
     onRequestRemoveCustomBrowser: (packageName: String, label: String, requiresGauntlet: Boolean) -> Unit = { _, _, _ -> },
     onToggleBlockUnsupportedBrowsers: (enable: Boolean, requiresGauntlet: Boolean) -> Unit = { _, _ -> },
+    onToggleAdultContentBlock: (enable: Boolean, requiresGauntlet: Boolean) -> Unit = { _, _ -> },
+    onClearFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var appNameInput by remember { mutableStateOf("") }
     var websiteInput by remember { mutableStateOf("") }
+    var adultWebsiteInput by remember { mutableStateOf("") }
     var showAddAppBrowserDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.feedbackMessage) {
+        if (uiState.feedbackMessage != null) {
+            kotlinx.coroutines.delay(3_500L)
+            onClearFeedback()
+        }
+    }
 
     if (showAddAppBrowserDialog) {
         AddCustomBrowserDialog(
@@ -379,6 +390,100 @@ fun BlocksScreen(
                     isStrictLockEnabled = uiState.isStrictLockEnabled,
                     onDelete = { onRequestDeleteTarget(target, uiState.isStrictLockEnabled) },
                 )
+            }
+        }
+
+        // Section 2b: Adult Content Subsection (Blocked by Default)
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            SectionHeader(
+                title = "Adult content",
+                subtitle = "Built-in protection across ${DefaultBlockRules.adultDomains.size}+ Western, Indian, and Asian adult sites",
+            )
+        }
+
+        item {
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = if (uiState.isAdultContentBlockEnabled) {
+                    FocusColors.Rose.copy(alpha = 0.55f)
+                } else {
+                    FocusColors.HairlineBorder
+                },
+                contentPadding = PaddingValues(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Block,
+                        contentDescription = null,
+                        tint = if (uiState.isAdultContentBlockEnabled) FocusColors.Rose else FocusColors.TextMuted,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Block adult websites by default",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = FocusColors.TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Blocks ${DefaultBlockRules.adultDomains.size} major Western, Indian, and Asian adult domains and subdomains while Sentinel is on.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FocusColors.TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.isAdultContentBlockEnabled,
+                        onCheckedChange = { enable ->
+                            onToggleAdultContentBlock(enable, uiState.isStrictLockEnabled)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = FocusColors.Rose,
+                            uncheckedThumbColor = FocusColors.TextSecondary,
+                            uncheckedTrackColor = FocusColors.HairlineBorder,
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = adultWebsiteInput,
+                        onValueChange = { adultWebsiteInput = it },
+                        placeholder = {
+                            Text("Add another adult site (e.g. site.com)", color = FocusColors.TextMuted)
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FocusColors.Rose,
+                            unfocusedBorderColor = FocusColors.HairlineBorder,
+                            focusedTextColor = FocusColors.TextPrimary,
+                            unfocusedTextColor = FocusColors.TextPrimary,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    GradientButton(
+                        onClick = {
+                            if (adultWebsiteInput.isNotBlank()) {
+                                onAddWebsite(adultWebsiteInput)
+                                adultWebsiteInput = ""
+                            }
+                        },
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add adult site")
+                    }
+                }
             }
         }
 

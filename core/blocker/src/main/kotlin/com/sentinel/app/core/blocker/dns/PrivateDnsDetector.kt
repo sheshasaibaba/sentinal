@@ -2,8 +2,11 @@ package com.sentinel.app.core.blocker.dns
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.provider.Settings
+import com.sentinel.app.core.blocker.BlockerRuntimeBridge
+import java.util.Locale
 
 enum class PrivateDnsMode {
     OFF,
@@ -19,12 +22,15 @@ data class PrivateDnsStatus(
 )
 
 /**
- * Inspects Android Private DNS (DNS-over-TLS / DoH) settings and active LinkProperties so
- * FocusShield can warn the user when encrypted DNS may bypass the local UDP-53 VPN sinkhole.
+ * Inspects Android Private DNS (DNS-over-TLS / DoH) settings and underlying LinkProperties so
+ * Sentinel can warn the user when encrypted DNS may bypass the local UDP-53 VPN sinkhole.
  */
 object PrivateDnsDetector {
 
-    fun inspect(context: Context): PrivateDnsStatus {
+    fun inspect(
+        context: Context,
+        physicalNetwork: Network? = BlockerRuntimeBridge.activePhysicalNetwork.get(),
+    ): PrivateDnsStatus {
         val modeRaw = runCatching {
             Settings.Global.getString(context.contentResolver, "private_dns_mode")
         }.getOrNull()
@@ -37,7 +43,8 @@ object PrivateDnsDetector {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
                 val cm = context.getSystemService(ConnectivityManager::class.java)
-                val lp = cm?.getLinkProperties(cm.activeNetwork)
+                val targetNet = physicalNetwork ?: cm?.activeNetwork
+                val lp = cm?.getLinkProperties(targetNet)
                 if (lp != null) {
                     linkActive = lp.isPrivateDnsActive
                     linkServer = lp.privateDnsServerName
@@ -60,7 +67,7 @@ object PrivateDnsDetector {
         linkPrivateDnsActive: Boolean = false,
         linkServerName: String? = null,
     ): PrivateDnsStatus {
-        val normalized = modeRaw?.trim()?.lowercase()
+        val normalized = modeRaw?.trim()?.lowercase(Locale.ROOT)
         val host = specifierRaw?.trim()?.takeIf { it.isNotEmpty() }
             ?: linkServerName?.trim()?.takeIf { it.isNotEmpty() }
 

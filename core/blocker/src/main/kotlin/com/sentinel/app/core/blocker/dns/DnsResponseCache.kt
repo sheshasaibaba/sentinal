@@ -1,5 +1,6 @@
 package com.sentinel.app.core.blocker.dns
 
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 data class DnsCacheKey(
@@ -48,12 +49,19 @@ class DnsResponseCache(
         }
     }
 
-    fun get(key: DnsCacheKey, incomingTransactionId: Int): ByteArray? {
+    fun get(
+        key: DnsCacheKey,
+        incomingTransactionId: Int,
+        maxResponseSize: Int = Int.MAX_VALUE,
+    ): ByteArray? {
         val now = nowElapsedMs()
         val entry = synchronized(lock) {
             val found = map[key] ?: return null
             if (now >= found.expiresAtElapsedMs) {
                 map.remove(key)
+                return null
+            }
+            if (found.responseBytes.size > maxResponseSize) {
                 return null
             }
             found
@@ -87,6 +95,7 @@ class DnsResponseCache(
         val isNegative = (rcode == DnsPacketParser.RCODE_NXDOMAIN) || (rcode == DnsPacketParser.RCODE_NOERROR && anCount == 0)
 
         val parsedMinTtl = DnsPacketParser.extractMinTtlSeconds(responseBytes)
+        if (parsedMinTtl == 0) return false // Respect RFC 1035/2181 TTL=0 ("do not cache")
         val effectiveTtlSec = if (isNegative) {
             val base = parsedMinTtl ?: negativeTtlSeconds
             base.coerceIn(ttlMinSeconds, minOf(negativeTtlSeconds, MAX_SERVED_LIFETIME_SEC))
@@ -115,7 +124,7 @@ class DnsResponseCache(
             val rd = (flags and 0x0100) != 0
             val cd = (flags and 0x0010) != 0
             return DnsCacheKey(
-                qnameLower = query.domain.lowercase(),
+                qnameLower = query.domain.lowercase(Locale.ROOT),
                 qtype = query.queryType,
                 qclass = query.queryClass,
                 rd = rd,

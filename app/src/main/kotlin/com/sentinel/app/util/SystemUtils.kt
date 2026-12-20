@@ -22,10 +22,11 @@ import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.core.app.NotificationCompat
 import com.sentinel.app.core.blocker.R as BlockerR
-import com.sentinel.app.core.blocker.accessibility.BlockerAccessibilityService
 import com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver
+import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @Immutable
 data class InstalledAppInfo(
@@ -39,8 +40,14 @@ class InstalledAppsProvider(private val context: Context) {
     private var cachedApps: List<InstalledAppInfo>? = null
     private val iconCache = LruCache<String, ImageBitmap>(64)
 
-    suspend fun loadLaunchableApps(): List<InstalledAppInfo> {
-        cachedApps?.let { return it }
+    fun invalidate() {
+        cachedApps = null
+    }
+
+    suspend fun loadLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppInfo> {
+        if (!forceRefresh) {
+            cachedApps?.let { return it }
+        }
         return withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -54,15 +61,24 @@ class InstalledAppsProvider(private val context: Context) {
                 val pkg = resolveInfo.activityInfo?.packageName ?: continue
                 if (pkg == context.packageName || !seen.add(pkg)) continue
                 val label = resolveInfo.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: pkg
-                val iconBitmap = iconCache.get(pkg) ?: runCatching {
-                    drawableToBitmap(resolveInfo.loadIcon(pm), 96).asImageBitmap()
-                }.getOrNull()?.also { iconCache.put(pkg, it) }
-                result.add(InstalledAppInfo(packageName = pkg, appName = label, icon = iconBitmap))
+                // Do not eagerly decode all 200+ icons on startup; load lazily per visible row via LruCache.
+                result.add(InstalledAppInfo(packageName = pkg, appName = label, icon = iconCache.get(pkg)))
             }
 
-            result.sortBy { it.appName.lowercase() }
+            result.sortBy { it.appName.lowercase(Locale.ROOT) }
             cachedApps = result
             result
+        }
+    }
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? {
+        iconCache.get(packageName)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            iconCache.get(packageName)?.let { return@withContext it }
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                drawableToBitmap(drawable, 96).asImageBitmap()
+            }.getOrNull()?.also { iconCache.put(packageName, it) }
         }
     }
 
@@ -84,6 +100,7 @@ data class SystemPermissionsStatus(
     val accessibilityGranted: Boolean = false,
     val vpnRunning: Boolean = false,
     val deviceAdminGranted: Boolean = false,
+    val isDeviceOwner: Boolean = false,
     val privateDnsBypassActive: Boolean = false,
     val privateDnsServerHost: String? = null,
 )
@@ -108,18 +125,17 @@ object PermissionStatusChecker {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun hasAccessibilityEnabled(context: Context): Boolean {
-        val enabledServices = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        ) ?: return false
-        val expected = "${context.packageName}/${BlockerAccessibilityService::class.java.name}"
-        return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
-    }
+    fun hasAccessibilityEnabled(context: Context): Boolean =
+        WatchdogNotifier.isAccessibilityEnabled(context)
 
     fun hasDeviceAdmin(context: Context): Boolean {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         return dpm.isAdminActive(FocusDeviceAdminReceiver.componentName(context))
+    }
+
+    fun isDeviceOwner(context: Context): Boolean {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        return dpm.isDeviceOwnerApp(context.packageName)
     }
 }
 

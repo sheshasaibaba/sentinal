@@ -108,9 +108,15 @@ fun LiquidNeonRechargeStep(
     val crestLinePath = remember { Path() }
     val vortexPath = remember { Path() }
 
-    LaunchedEffect(Unit) {
+    // Stop the 60-120fps frame loop once the tank is 100% charged so typing uses zero animation CPU/GPU.
+    LaunchedEffect(phase) {
+        if (phase != LiquidPhase.HOLD_TO_CHARGE) {
+            streamFlowState.floatValue = 0f
+            isFlushing = false
+            return@LaunchedEffect
+        }
         var lastNanos = 0L
-        while (true) {
+        while (phase == LiquidPhase.HOLD_TO_CHARGE) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
@@ -634,7 +640,7 @@ fun LiquidNeonRechargeStep(
                 OutlinedTextField(
                     value = typedPhrase,
                     onValueChange = { next ->
-                        if (next.length - typedPhrase.length <= 1) {
+                        if (isSingleCharManualEdit(typedPhrase, next)) {
                             typedPhrase = next
                         } else {
                             onError("Clipboard paste is disabled. Type manually.")
