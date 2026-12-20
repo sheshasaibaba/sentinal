@@ -287,6 +287,14 @@ class SecurityAndPersistenceHardeningTest {
         // First log write triggers pruning immediately so frequent restarts cannot cause unbounded growth
         repo.recordBlockEvent("reddit.com", BlockSource.DNS_VPN)
         assertEquals(1, dao.pruneCalls)
+
+        // Clearing recent log details scrubs target names while preserving total block counts
+        repo.recordBlockEvent("example.com", BlockSource.ACCESSIBILITY_BROWSER)
+        assertEquals(2, repo.observeTodayBlockCount(0L).first())
+        assertEquals(2, repo.observeRecentLogs(10).first().size)
+        repo.clearRecentLogDetails()
+        assertEquals(2, repo.observeTodayBlockCount(0L).first(), "Block count must be preserved after clearing details")
+        assertTrue(repo.observeRecentLogs(10).first().isEmpty(), "Recent log details must be hidden after clear")
     }
 
     private class FakeBlockerDao : BlockerDao {
@@ -351,7 +359,8 @@ class SecurityAndPersistenceHardeningTest {
             targetsFlow.value = targets.toList()
         }
 
-        override fun observeRecentLogs(limit: Int): Flow<List<BlockLogEntity>> = MutableStateFlow(logs.take(limit))
+        override fun observeRecentLogs(limit: Int): Flow<List<BlockLogEntity>> =
+            MutableStateFlow(logs.filter { it.target.isNotEmpty() }.take(limit))
         override fun observeBlockCountSince(sinceEpochMs: Long): Flow<Int> = MutableStateFlow(logs.size)
         override fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int): Flow<List<ResistedTargetRow>> =
             MutableStateFlow(emptyList())
@@ -362,6 +371,12 @@ class SecurityAndPersistenceHardeningTest {
 
         override suspend fun pruneLogs(keep: Int) {
             pruneCalls++
+        }
+
+        override suspend fun redactLogDetails() {
+            for (i in logs.indices) {
+                logs[i] = logs[i].copy(target = "")
+            }
         }
 
         override suspend fun clearLogs() {

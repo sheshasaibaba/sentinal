@@ -1,6 +1,7 @@
 package com.sentinel.app.ui.shield
 
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,8 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
@@ -53,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,12 +103,15 @@ fun ShieldScreen(
     onTogglePublicDnsFallback: (Boolean) -> Unit = {},
     onStartStorageRecoveryTimer: () -> Unit = {},
     onCompleteStorageRecoveryReset: () -> Unit = {},
+    onClearRecentBlocks: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var editingNote by remember { mutableStateOf(false) }
     var showStrictWarning by remember { mutableStateOf(false) }
     var showMissingPermissionsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showClearRecentDialog by remember { mutableStateOf(false) }
+    var recentBlocksExpanded by rememberSaveable { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
     var noteDraft by remember(uiState.settings.motivationNote) {
         mutableStateOf(uiState.settings.motivationNote)
@@ -175,6 +183,43 @@ fun ShieldScreen(
 
     if (showAboutDialog) {
         AboutSentinelDialog(onDismiss = { showAboutDialog = false })
+    }
+
+    if (showClearRecentDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearRecentDialog = false },
+            containerColor = FocusColors.SurfaceCard,
+            title = {
+                Text(
+                    text = "Clear recent block details?",
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes site and app names from Recent local blocks and Most-Resisted This Week. Your daily and 7-day block counts stay intact.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearRecentDialog = false
+                        recentBlocksExpanded = false
+                        onClearRecentBlocks()
+                    },
+                ) {
+                    Text("Clear details", color = FocusColors.Rose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearRecentDialog = false }) {
+                    Text("Cancel", color = FocusColors.TextSecondary)
+                }
+            },
+        )
     }
 
     editingSchedule?.let { schedule ->
@@ -860,12 +905,131 @@ fun ShieldScreen(
             }
         }
 
-        // About & Local Block Log
+        // Recent Local Blocks (Collapsible, with count-preserving Clear Details action)
         item {
             Spacer(modifier = Modifier.height(4.dp))
             SectionHeader(
-                title = "About and recent blocks",
-                subtitle = "App details, privacy promise, and what Sentinel caught on this phone",
+                title = "Recent local blocks",
+                subtitle = "Stored only on your phone. Expand to view or clear details while keeping counts.",
+            )
+        }
+
+        item {
+            val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { recentBlocksExpanded = !recentBlocksExpanded }
+                            .testTag("recent_blocks_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Recent local blocks",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            StatusPill(
+                                text = "${uiState.recentBlockLogs.size}",
+                                accentColor = if (uiState.recentBlockLogs.isNotEmpty()) FocusColors.Rose else FocusColors.TextMuted,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (uiState.recentBlockLogs.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { showClearRecentDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("clear_recent_blocks_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Clear recent block details",
+                                        tint = FocusColors.TextSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = " Clear",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = FocusColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (recentBlocksExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (recentBlocksExpanded) "Collapse recent blocks" else "Expand recent blocks",
+                                tint = FocusColors.TextMuted,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = recentBlocksExpanded) {
+                        Column(
+                            modifier = Modifier.padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (uiState.recentBlockLogs.isEmpty()) {
+                                Text(
+                                    text = "No recent block details to show. Your block counts remain tracked above.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = FocusColors.TextMuted,
+                                )
+                            } else {
+                                uiState.recentBlockLogs.forEach { entry ->
+                                    val sourceLabel = when (entry.source) {
+                                        BlockSource.APP_TIMER -> "App timer"
+                                        BlockSource.ACCESSIBILITY_BROWSER -> "Browser"
+                                        BlockSource.ACCESSIBILITY_PLAY_STORE -> "App / Play Store"
+                                        BlockSource.ACCESSIBILITY_SETTINGS_TAMPER -> "Settings guard"
+                                        BlockSource.DNS_VPN -> "DNS"
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = entry.target,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = FocusColors.TextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = "$sourceLabel, ${timeFmt.format(Date(entry.timestampEpochMs))}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = FocusColors.TextMuted,
+                                            )
+                                        }
+                                        StatusPill(text = "Blocked", accentColor = FocusColors.Rose)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // About Sentinel (very last section in the app)
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            SectionHeader(
+                title = "About",
+                subtitle = "App details, privacy promise, and open-source credits",
             )
         }
 
@@ -903,60 +1067,6 @@ fun ShieldScreen(
                         contentDescription = null,
                         tint = FocusColors.TextMuted,
                     )
-                }
-            }
-        }
-
-        item {
-            val timeFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
-            ShadcnCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(14.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Recent local blocks",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = FocusColors.TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (uiState.recentBlockLogs.isEmpty()) {
-                        Text(
-                            text = "No blocks recorded yet. Everything stays stored on your phone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = FocusColors.TextMuted,
-                        )
-                    } else {
-                        uiState.recentBlockLogs.forEach { entry ->
-                            val sourceLabel = when (entry.source) {
-                                BlockSource.APP_TIMER -> "App timer"
-                                BlockSource.ACCESSIBILITY_BROWSER -> "Browser"
-                                BlockSource.ACCESSIBILITY_PLAY_STORE -> "App / Play Store"
-                                BlockSource.ACCESSIBILITY_SETTINGS_TAMPER -> "Settings guard"
-                                BlockSource.DNS_VPN -> "DNS"
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        text = entry.target,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = FocusColors.TextPrimary,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "$sourceLabel, ${timeFmt.format(Date(entry.timestampEpochMs))}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = FocusColors.TextMuted,
-                                    )
-                                }
-                                StatusPill(text = "Blocked", accentColor = FocusColors.Rose)
-                            }
-                        }
-                    }
                 }
             }
         }

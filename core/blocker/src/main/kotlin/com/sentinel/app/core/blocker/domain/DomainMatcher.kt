@@ -10,11 +10,13 @@ import java.util.Locale
 class CompiledDomainRules internal constructor(
     internal val exactOrSubdomain: Set<String>,
     internal val strictSubdomainOnly: Set<String>,
+    internal val adultIndex: BinaryDomainHashIndex? = null,
 ) {
-    fun isEmpty(): Boolean = exactOrSubdomain.isEmpty() && strictSubdomainOnly.isEmpty()
+    fun isEmpty(): Boolean =
+        exactOrSubdomain.isEmpty() && strictSubdomainOnly.isEmpty() && (adultIndex == null || adultIndex.size == 0)
 
     companion object {
-        val EMPTY = CompiledDomainRules(emptySet(), emptySet())
+        val EMPTY = CompiledDomainRules(emptySet(), emptySet(), null)
     }
 }
 
@@ -44,8 +46,13 @@ object DomainMatcher {
         }
     }
 
-    fun compile(blockedPatterns: Collection<String>): CompiledDomainRules {
-        if (blockedPatterns.isEmpty()) return CompiledDomainRules.EMPTY
+    fun compile(
+        blockedPatterns: Collection<String>,
+        adultIndex: BinaryDomainHashIndex? = null,
+    ): CompiledDomainRules {
+        if (blockedPatterns.isEmpty() && (adultIndex == null || adultIndex.size == 0)) {
+            return CompiledDomainRules.EMPTY
+        }
         val exact = HashSet<String>(blockedPatterns.size)
         val strict = HashSet<String>()
         for (rawPattern in blockedPatterns) {
@@ -58,7 +65,11 @@ object DomainMatcher {
                 exact.add(pattern)
             }
         }
-        return CompiledDomainRules(exactOrSubdomain = exact, strictSubdomainOnly = strict)
+        return CompiledDomainRules(
+            exactOrSubdomain = exact,
+            strictSubdomainOnly = strict,
+            adultIndex = adultIndex,
+        )
     }
 
     fun isBlocked(host: String, compiled: CompiledDomainRules): Boolean {
@@ -76,7 +87,7 @@ object DomainMatcher {
             }
             dotIdx = cleanHost.indexOf('.', dotIdx + 1)
         }
-        return false
+        return compiled.adultIndex?.containsDomainOrSuffix(cleanHost) == true
     }
 
     fun isBlocked(host: String, blockedPatterns: Set<String>): Boolean {

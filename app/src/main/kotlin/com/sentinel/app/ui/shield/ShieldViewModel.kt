@@ -39,7 +39,7 @@ data class ShieldUiState(
 
 class ShieldViewModel(
     private val settingsRepository: SettingsRepository,
-    blocklistRepository: BlocklistRepository,
+    private val blocklistRepository: BlocklistRepository,
     vpnRunningFlow: StateFlow<Boolean>,
     accessibilityRunningFlow: StateFlow<Boolean>,
 ) : ViewModel() {
@@ -186,6 +186,12 @@ class ShieldViewModel(
     fun setAllowPublicDnsFallback(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setAllowPublicDnsFallback(enabled)
+        }
+    }
+
+    fun clearRecentBlockDetails() {
+        viewModelScope.launch {
+            blocklistRepository.clearRecentLogDetails()
         }
     }
 

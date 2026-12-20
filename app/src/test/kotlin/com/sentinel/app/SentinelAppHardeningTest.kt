@@ -192,6 +192,7 @@ class SentinelAppHardeningTest {
         override suspend fun addBlockedTarget(rawValue: String, type: BlockedTargetType): Boolean = true
         override suspend fun deleteBlockedTarget(id: Long) {}
         override suspend fun recordBlockEvent(target: String, source: BlockSource) {}
+        override suspend fun clearRecentLogDetails() {}
         override suspend fun clearLogs() {}
     }
 }

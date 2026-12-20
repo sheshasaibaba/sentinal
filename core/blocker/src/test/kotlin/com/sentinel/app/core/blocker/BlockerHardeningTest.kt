@@ -10,6 +10,7 @@ import com.sentinel.app.core.blocker.dns.DnsResponseCache
 import com.sentinel.app.core.blocker.dns.DnsTuning
 import com.sentinel.app.core.blocker.dns.DnsUpstreamForwarder
 import com.sentinel.app.core.blocker.dns.DnsUpstreamTransport
+import com.sentinel.app.core.blocker.domain.BinaryDomainHashIndex
 import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.blocker.usage.DailyUsageTracker
 import com.sentinel.app.core.blocker.usage.UsageEventRecord
@@ -377,6 +378,41 @@ class BlockerHardeningTest {
         assertNotNull(cache.get(key, incomingTransactionId = 0x5678, maxResponseSize = 512))
         // Client with smaller deliveryLimit than cached payload gets a cache miss instead of TC=1 loop
         assertNull(cache.get(key, incomingTransactionId = 0x5678, maxResponseSize = ttl60Resp.size - 1))
+    }
+
+    @Test
+    fun `BinaryDomainHashIndex memory-maps 936k adult asset with fast lookups and zero false positives on common sites`() {
+        val assetFile = java.io.File("src/main/assets/${BinaryDomainHashIndex.DEFAULT_ASSET_NAME}")
+        assertTrue(assetFile.exists(), "Expected compiled adult_domains_v1.bin at ${assetFile.absolutePath}")
+
+        val index = java.io.FileInputStream(assetFile).use { fis ->
+            val mapped = fis.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0L, assetFile.length())
+            BinaryDomainHashIndex.fromByteBuffer(mapped)
+        }
+        assertNotNull(index)
+        assertTrue(index!!.size > 900_000, "Expected >900k collapsed root domains, got ${index.size}")
+
+        val compiled = DomainMatcher.compile(listOf("reddit.com"), adultIndex = index)
+
+        // Matches user rules, curated adult domains, porn.txt entries, and their subdomains
+        assertTrue(DomainMatcher.isBlocked("old.reddit.com", compiled))
+        assertTrue(DomainMatcher.isBlocked("pornhub.com", compiled))
+        assertTrue(DomainMatcher.isBlocked("www.xvideos.com", compiled))
+        assertTrue(DomainMatcher.isBlocked("cdn.sub.xhamster.com", compiled))
+        assertTrue(DomainMatcher.isBlocked("0-0-adult-superstore.com", compiled))
+        assertTrue(DomainMatcher.isBlocked("sub.0-0-adult-superstore.com", compiled))
+
+        // Common legitimate sites must NOT be blocked
+        val safeSites = listOf(
+            "google.com", "www.google.com", "wikipedia.org", "developer.android.com",
+            "github.com", "stackoverflow.com", "youtube.com", "nytimes.com", "example.com",
+        )
+        for (site in safeSites) {
+            assertFalse(DomainMatcher.isBlocked(site, compiled), "False positive on $site")
+        }
+
+        // Corrupt buffer is rejected safely without throwing
+        assertNull(BinaryDomainHashIndex.fromByteBuffer(java.nio.ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4))))
     }
 
     @Test

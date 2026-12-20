@@ -123,7 +123,7 @@ interface BlockerDao {
     suspend fun deleteBlockedTarget(id: Long)
 
     // --- Block Logs ---
-    @Query("SELECT * FROM block_logs ORDER BY timestampEpochMs DESC LIMIT :limit")
+    @Query("SELECT * FROM block_logs WHERE target != '' ORDER BY timestampEpochMs DESC LIMIT :limit")
     fun observeRecentLogs(limit: Int = 50): Flow<List<BlockLogEntity>>
 
     @Query("SELECT COUNT(*) FROM block_logs WHERE timestampEpochMs >= :sinceEpochMs")
@@ -131,7 +131,7 @@ interface BlockerDao {
 
     @Query(
         "SELECT target, COUNT(*) AS count FROM block_logs " +
-            "WHERE timestampEpochMs >= :sinceEpochMs " +
+            "WHERE timestampEpochMs >= :sinceEpochMs AND target != '' " +
             "GROUP BY target ORDER BY count DESC LIMIT :limit",
     )
     fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int = 4): Flow<List<ResistedTargetRow>>
@@ -144,6 +144,9 @@ interface BlockerDao {
             "(SELECT id FROM block_logs ORDER BY timestampEpochMs DESC LIMIT :keep)",
     )
     suspend fun pruneLogs(keep: Int)
+
+    @Query("UPDATE block_logs SET target = '' WHERE target != ''")
+    suspend fun redactLogDetails()
 
     @Query("DELETE FROM block_logs")
     suspend fun clearLogs()

@@ -1,5 +1,6 @@
 package com.sentinel.app.core.blocker.accessibility
 
+import com.sentinel.app.core.blocker.domain.CompiledDomainRules
 import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.data.model.AppLimit
 import com.sentinel.app.core.data.model.BlockSource
@@ -272,6 +273,7 @@ object ScreenGuardEvaluator {
         blockUnsupportedBrowsers: Boolean = false,
         isProtectionActive: Boolean = true,
         isSentinelContextInSettings: Boolean = false,
+        compiledDomains: CompiledDomainRules? = null,
     ): GuardDecision {
         // Play Store is never scanned or blocked; blocked apps are caught on launch in O(1).
         if (packageName == PLAY_STORE_PACKAGE) return GuardDecision.Allow
@@ -346,7 +348,7 @@ object ScreenGuardEvaluator {
             )
             isProtectionActive &&
                 (isBrowserLike(packageName) || isInAppBrowserHost(packageName) || packageName in customBrowserPackages) -> {
-                evaluateBrowser(loweredTexts, blockedDomains)
+                evaluateBrowser(loweredTexts, blockedDomains, compiledDomains)
             }
             else -> GuardDecision.Allow
         }
@@ -440,10 +442,16 @@ object ScreenGuardEvaluator {
     private fun evaluateBrowser(
         loweredTexts: List<String>,
         blockedDomains: Set<String>,
+        compiledDomains: CompiledDomainRules? = null,
     ): GuardDecision {
         for (text in loweredTexts) {
             if (!text.contains(".") || text.contains(" ")) continue
-            if (DomainMatcher.isBlocked(text, blockedDomains)) {
+            val isMatch = if (compiledDomains != null) {
+                DomainMatcher.isBlocked(text, compiledDomains)
+            } else {
+                DomainMatcher.isBlocked(text, blockedDomains)
+            }
+            if (isMatch) {
                 val host = DomainMatcher.normalize(text)
                 return GuardDecision.Block(
                     source = BlockSource.ACCESSIBILITY_BROWSER,

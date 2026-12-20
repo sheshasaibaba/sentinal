@@ -454,6 +454,7 @@ fun FocusShieldNavHost(
                                         isRecoveryCredentialReset = true
                                         showFullScreenCredentialsSetup = true
                                     },
+                                    onClearRecentBlocks = shieldViewModel::clearRecentBlockDetails,
                                 )
                             }
                         }

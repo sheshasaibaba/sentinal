@@ -27,6 +27,7 @@ import com.sentinel.app.core.blocker.dns.DnsResponseCache
 import com.sentinel.app.core.blocker.dns.DnsTuning
 import com.sentinel.app.core.blocker.dns.DnsUpstreamForwarder
 import com.sentinel.app.core.blocker.dns.ParsedDnsPacket
+import com.sentinel.app.core.blocker.domain.BinaryDomainHashIndex
 import com.sentinel.app.core.blocker.domain.CompiledDomainRules
 import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
@@ -128,20 +129,22 @@ class FocusVpnService : VpnService() {
         val settingsFlow = BlockerRuntimeBridge.settingsRepository?.settings
             ?: flowOf(com.sentinel.app.core.data.model.FocusShieldSettings(isStrictLockEnabled = true))
         rulesObserverJob = serviceScope.launch {
+            val adultHashIndex = BinaryDomainHashIndex.loadFromAssets(applicationContext)
             combine(
                 repo.observeEnabledDomainPatterns(),
                 settingsFlow,
             ) { patterns, settings ->
                 allowPublicDnsFallbackRef.set(settings.allowPublicDnsFallback)
-                if (!settings.isEffectiveStrictLockActive()) {
-                    emptySet()
-                } else if (settings.isAdultContentBlockEnabled) {
-                    patterns + DefaultBlockRules.adultDomains
-                } else {
-                    patterns
+                when {
+                    !settings.isEffectiveStrictLockActive() -> CompiledDomainRules.EMPTY
+                    settings.isAdultContentBlockEnabled && adultHashIndex != null ->
+                        DomainMatcher.compile(patterns, adultIndex = adultHashIndex)
+                    settings.isAdultContentBlockEnabled ->
+                        DomainMatcher.compile(patterns + DefaultBlockRules.adultDomains)
+                    else -> DomainMatcher.compile(patterns)
                 }
-            }.collectLatest { activePatterns ->
-                compiledRulesRef.set(DomainMatcher.compile(activePatterns))
+            }.collectLatest { compiled ->
+                compiledRulesRef.set(compiled)
                 // Clear cache & bump generation so rule/shield changes take effect immediately
                 dnsCache.invalidateAll()
             }

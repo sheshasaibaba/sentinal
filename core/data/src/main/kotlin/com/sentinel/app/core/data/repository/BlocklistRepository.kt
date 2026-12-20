@@ -242,6 +242,7 @@ interface BlocklistRepository {
     suspend fun deleteBlockedTarget(id: Long)
 
     suspend fun recordBlockEvent(target: String, source: BlockSource)
+    suspend fun clearRecentLogDetails()
     suspend fun clearLogs()
 }
 
@@ -416,6 +417,10 @@ class RoomBlocklistRepository(
         if (logWriteCounter.incrementAndGet() % LOG_PRUNE_EVERY == 1) {
             dao.pruneLogs(MAX_LOG_ROWS)
         }
+    }
+
+    override suspend fun clearRecentLogDetails() {
+        dao.redactLogDetails()
     }
 
     override suspend fun clearLogs() {

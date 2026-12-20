@@ -33,6 +33,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    androidResources {
+        noCompress += "bin"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = false

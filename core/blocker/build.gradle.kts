@@ -16,6 +16,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    androidResources {
+        noCompress += "bin"
+    }
+
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()

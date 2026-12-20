@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -24,16 +25,20 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,15 +64,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,11 +86,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.launch
 import com.sentinel.app.R
 import com.sentinel.app.core.data.security.RecoveryKeyGenerator
 import com.sentinel.app.ui.gauntlet.PatternLockCanvas
@@ -479,6 +492,7 @@ private fun FeatureReasonCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PasswordSetupPage(
     password: String,
@@ -496,6 +510,24 @@ fun PasswordSetupPage(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val passwordsMatch = password.length >= 4 && password == confirmPassword
+    val isImeVisible = WindowInsets.isImeVisible
+    val scrollState = rememberScrollState()
+    val confirmFocusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    val submitPassword: () -> Unit = {
+        when {
+            password.length < 4 -> errorMessage = "Password must be at least 4 characters."
+            password != confirmPassword -> errorMessage = "Passwords do not match."
+            else -> onNext()
+        }
+    }
+
+    LaunchedEffect(errorMessage, passwordsMatch) {
+        if (errorMessage != null || passwordsMatch) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -504,18 +536,37 @@ fun PasswordSetupPage(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(if (isImeVisible) 10.dp else 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = FocusColors.Indigo, modifier = Modifier.size(32.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (!isImeVisible) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = FocusColors.Indigo,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Text(
+                        text = "Create a master password",
+                        style = if (isImeVisible) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                        color = FocusColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 if (showSkip) {
                     TextButton(
                         onClick = onSkip,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.testTag("onboarding_skip_password"),
                     ) {
                         Text("Set up later", color = FocusColors.TextSecondary)
@@ -523,34 +574,29 @@ fun PasswordSetupPage(
                 }
             }
 
-            Text(
-                text = "Create a master password",
-                style = MaterialTheme.typography.headlineSmall,
-                color = FocusColors.TextPrimary,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "You will enter this first whenever you want to change or turn off your blocks.",
-                style = MaterialTheme.typography.bodySmall,
-                color = FocusColors.TextSecondary,
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(FocusColors.Amber.copy(alpha = 0.12f))
-                    .border(1.dp, FocusColors.Amber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-            ) {
-                Text(
-                    text = "Heads up: if you forget your password or pattern later, you will need your 16-character recovery code (shown next) or you will have to wait 24 hours to reset it.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FocusColors.TextPrimary,
-                )
+            AnimatedVisibility(visible = !isImeVisible) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "You will enter this first whenever you want to change or turn off your blocks.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FocusColors.TextSecondary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FocusColors.Amber.copy(alpha = 0.12f))
+                            .border(1.dp, FocusColors.Amber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = "Heads up: if you forget your password or pattern later, you will need your 16-character recovery code (shown next) or you will have to wait 24 hours to reset it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = FocusColors.TextPrimary,
+                        )
+                    }
+                }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
 
             OutlinedTextField(
                 value = password,
@@ -560,6 +606,13 @@ fun PasswordSetupPage(
                 },
                 label = { Text("Master Password (min 4 chars)", color = FocusColors.TextSecondary) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Next,
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { confirmFocusRequester.requestFocus() },
+                ),
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { showPassword = !showPassword }) {
@@ -590,6 +643,13 @@ fun PasswordSetupPage(
                 },
                 label = { Text("Confirm Master Password", color = FocusColors.TextSecondary) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { submitPassword() },
+                ),
                 visualTransformation = if (showConfirm) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(onClick = { showConfirm = !showConfirm }) {
@@ -609,7 +669,15 @@ fun PasswordSetupPage(
                     focusedTextColor = FocusColors.TextPrimary,
                     unfocusedTextColor = FocusColors.TextPrimary,
                 ),
-                modifier = Modifier.fillMaxWidth().testTag("setup_confirm_password_input"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(confirmFocusRequester)
+                    .onFocusChanged { state ->
+                        if (state.isFocused) {
+                            scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                        }
+                    }
+                    .testTag("setup_confirm_password_input"),
             )
 
             if (passwordsMatch) {
@@ -627,30 +695,36 @@ fun PasswordSetupPage(
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GradientButton(
-                onClick = {
-                    when {
-                        password.length < 4 -> errorMessage = "Password must be at least 4 characters."
-                        password != confirmPassword -> errorMessage = "Passwords do not match."
-                        else -> onNext()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().testTag("setup_password_next"),
-            ) {
-                Text("Continue to 3×3 Pattern", fontWeight = FontWeight.SemiBold)
-            }
-
             OutlinedButton(
                 onClick = onBack,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.height(50.dp),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, FocusColors.HairlineBorder),
             ) {
-                Text(backLabel ?: "Go Back", color = FocusColors.TextSecondary)
+                if (backLabel != null && !isImeVisible) {
+                    Text(backLabel, color = FocusColors.TextSecondary)
+                } else {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = backLabel ?: "Go Back",
+                        tint = FocusColors.TextPrimary,
+                    )
+                }
+            }
+            GradientButton(
+                onClick = submitPassword,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("setup_password_next"),
+            ) {
+                Text("Continue to 3×3 Pattern", fontWeight = FontWeight.SemiBold)
             }
         }
     }

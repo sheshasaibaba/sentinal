@@ -18,6 +18,9 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.sentinel.app.core.blocker.BlockerRuntimeBridge
 import com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver
+import com.sentinel.app.core.blocker.domain.BinaryDomainHashIndex
+import com.sentinel.app.core.blocker.domain.CompiledDomainRules
+import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.blocker.usage.DailyUsageTracker
 import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import com.sentinel.app.core.data.model.AppLimit
@@ -51,8 +54,8 @@ import java.util.concurrent.atomic.AtomicReference
 class BlockerAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val effectiveBlockedDomainsRef = AtomicReference<Set<String>>(
-        DefaultBlockRules.domains.toSet() + DefaultBlockRules.adultDomains,
+    private val compiledDomainsRef = AtomicReference<CompiledDomainRules>(
+        DomainMatcher.compile(DefaultBlockRules.domains + DefaultBlockRules.adultDomains),
     )
     private val blockedKeywordsRef = AtomicReference<Set<String>>(DefaultBlockRules.keywords.toSet())
     private val appLimitsRef = AtomicReference<Map<String, AppLimit>>(emptyMap())
@@ -140,24 +143,34 @@ class BlockerAccessibilityService : AccessibilityService() {
         val settingsRepo = BlockerRuntimeBridge.settingsRepository
 
         if (blocklistRepo != null && settingsRepo != null) {
-            // Pre-combine user domains + adult domains off the main thread whenever either changes,
-            // avoiding per-event Set allocations on the accessibility hot path.
-            serviceScope.launch {
+            // Memory-map the 937k adult hash index once on IO and compile user domains off the main
+            // thread whenever either changes, keeping hot-path accessibility lookups allocation-free.
+            serviceScope.launch(Dispatchers.IO) {
+                val adultHashIndex = BinaryDomainHashIndex.loadFromAssets(applicationContext)
                 combine(
                     blocklistRepo.observeEnabledDomainPatterns(),
                     settingsRepo.settings,
                 ) { userDomains, settings ->
-                    if (settings.isAdultContentBlockEnabled) {
-                        userDomains + DefaultBlockRules.adultDomains
-                    } else {
-                        userDomains
+                    when {
+                        settings.isAdultContentBlockEnabled && adultHashIndex != null ->
+                            DomainMatcher.compile(userDomains, adultIndex = adultHashIndex)
+                        settings.isAdultContentBlockEnabled ->
+                            DomainMatcher.compile(userDomains + DefaultBlockRules.adultDomains)
+                        else -> DomainMatcher.compile(userDomains)
                     }
-                }.collectLatest { effectiveBlockedDomainsRef.set(it) }
+                }.collectLatest { compiledDomainsRef.set(it) }
             }
         } else if (blocklistRepo != null) {
-            serviceScope.launch {
-                blocklistRepo.observeEnabledDomainPatterns().collectLatest {
-                    effectiveBlockedDomainsRef.set(it)
+            serviceScope.launch(Dispatchers.IO) {
+                val adultHashIndex = BinaryDomainHashIndex.loadFromAssets(applicationContext)
+                blocklistRepo.observeEnabledDomainPatterns().collectLatest { userDomains ->
+                    compiledDomainsRef.set(
+                        if (adultHashIndex != null) {
+                            DomainMatcher.compile(userDomains, adultIndex = adultHashIndex)
+                        } else {
+                            DomainMatcher.compile(userDomains + DefaultBlockRules.adultDomains)
+                        },
+                    )
                 }
             }
         }
@@ -288,7 +301,7 @@ class BlockerAccessibilityService : AccessibilityService() {
         val decision = ScreenGuardEvaluator.evaluate(
             packageName = pkg,
             visibleTexts = visibleTexts,
-            blockedDomains = effectiveBlockedDomainsRef.get(),
+            blockedDomains = emptySet(),
             blockedKeywords = if (isStateChange || isInspected) blockedKeywordsRef.get() else emptySet(),
             appLimitsByPackage = appLimits,
             isStrictAntiTamperEnforced = settings.isStrictAntiTamperEnforced(),
@@ -299,6 +312,7 @@ class BlockerAccessibilityService : AccessibilityService() {
             blockUnsupportedBrowsers = settings.blockUnsupportedBrowsers,
             isProtectionActive = isProtectionActive,
             isSentinelContextInSettings = sentinelContextInSettings,
+            compiledDomains = compiledDomainsRef.get(),
         )
         if (decision is GuardDecision.Block) executeBlock(pkg, decision)
     }
