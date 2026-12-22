@@ -97,10 +97,10 @@ object WatchdogNotifier {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
-        val body = "Tap to resume Sentinel Local DNS Shield after reboot, or enable Always-on VPN in Android Settings."
+        val body = "Tap to turn Sentinel's extra website blocker back on after restart, or turn on Always-on VPN in Android Settings."
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sentinel_notification)
-            .setContentTitle("Resume Sentinel DNS Shield")
+            .setContentTitle("Turn Sentinel blocker back on")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

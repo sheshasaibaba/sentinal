@@ -137,8 +137,8 @@ data class FocusShieldSettings(
     val blockUnsupportedBrowsers: Boolean = false,
     /** Whether Mini Sudoku is included in the Unlock Gauntlet game pool (chosen during onboarding). */
     val includeSudokuInGauntlet: Boolean = false,
-    /** Blocks built-in adult content domains (Western, Indian, Asian) by default while Shield is ON. */
-    val isAdultContentBlockEnabled: Boolean = true,
+    /** Blocks built-in adult content domains (930k+ sites) when opted in by the user. */
+    val isAdultContentBlockEnabled: Boolean = false,
     /**
      * True when DataStore detected file corruption or an unreadable storage error and entered
      * fail-safe recovery mode instead of silently resetting security settings.

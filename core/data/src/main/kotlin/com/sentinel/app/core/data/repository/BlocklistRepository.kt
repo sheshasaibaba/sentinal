@@ -347,15 +347,7 @@ class RoomBlocklistRepository(
         }
 
     override suspend fun seedDefaultsIfEmpty() {
-        if (dao.countBlockedTargets() == 0) {
-            dao.insertBlockedTargets(
-                listOf(
-                    BlockedTargetEntity(value = "Reddit", type = BlockedTargetType.UNINSTALLED_APP),
-                    BlockedTargetEntity(value = "reddit.com", type = BlockedTargetType.WEBSITE),
-                    BlockedTargetEntity(value = "redd.it", type = BlockedTargetType.WEBSITE),
-                ),
-            )
-        }
+        // Fresh installs start clean with zero pre-blocked apps or websites; users choose their own rules.
     }
 
     override suspend fun setAppLimit(

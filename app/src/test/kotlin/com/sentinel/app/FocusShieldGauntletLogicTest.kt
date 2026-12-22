@@ -14,7 +14,6 @@ import com.sentinel.app.ui.gauntlet.StroopConflictLogic
 import com.sentinel.app.ui.gauntlet.SwipeDir
 import com.sentinel.app.ui.gauntlet.Tile2048Logic
 import com.sentinel.app.ui.gauntlet.TrafficUnblockBoard
-import com.sentinel.app.ui.gauntlet.WordUnscrambleLogic
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -106,24 +105,6 @@ class FocusShieldGauntletLogicTest {
     }
 
     @Test
-    fun `word unscramble generates scrambled rounds and validates solved letter order`() {
-        val rounds = WordUnscrambleLogic.generateRounds(count = 4, random = Random(123))
-        assertEquals(4, rounds.size)
-        for (round in rounds) {
-            assertFalse(round.scrambledLetters.joinToString("") == round.targetWord)
-            // Build exact index sequence matching targetWord
-            val used = BooleanArray(round.scrambledLetters.size)
-            val indices = round.targetWord.map { ch ->
-                val idx = round.scrambledLetters.indices.first { !used[it] && round.scrambledLetters[it] == ch }
-                used[idx] = true
-                idx
-            }
-            assertTrue(WordUnscrambleLogic.isWordSolved(round, indices))
-            assertFalse(WordUnscrambleLogic.isWordSolved(round, indices.reversed()))
-        }
-    }
-
-    @Test
     fun `stroop conflict has 6 distinct colors and always produces incongruent ink vs word`() {
         assertEquals(6, StroopColor.entries.size)
         val rng = Random(55)
@@ -156,10 +137,22 @@ class FocusShieldGauntletLogicTest {
         assertTrue(MiniSudokuLogic.hasConflict(broken, 0))
         assertFalse(MiniSudokuLogic.isSolved(broken))
 
-        // 30 random gauntlet lineups: Layer 4 & Layer 6 are ALWAYS distinct Medium games
-        repeat(30) {
-            val lineup = GauntletGameLineup.random()
-            assertFalse(lineup.layer4Medium == lineup.layer6Medium)
+        // 50 consecutive gauntlet lineups: all 4 game slots are distinct and never repeat Layer 2 or Layer 8 back-to-back
+        var prev: GauntletGameLineup? = null
+        repeat(50) {
+            val lineup = GauntletGameLineup.random(previous = prev)
+            val names = setOf(
+                lineup.layer2Easy.name,
+                lineup.layer4Medium.name,
+                lineup.layer6Medium.name,
+                lineup.layer8Hard.name,
+            )
+            assertEquals(4, names.size, "Expected 4 distinct games in $lineup")
+            if (prev != null) {
+                assertFalse(lineup.layer2Easy == prev!!.layer2Easy, "Layer 2 repeated back-to-back")
+                assertFalse(lineup.layer8Hard == prev!!.layer8Hard, "Layer 8 repeated back-to-back")
+            }
+            prev = lineup
         }
     }
 

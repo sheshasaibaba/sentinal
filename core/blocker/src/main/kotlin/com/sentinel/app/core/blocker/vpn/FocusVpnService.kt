@@ -68,7 +68,7 @@ class FocusVpnService : VpnService() {
     private var serviceScope: CoroutineScope = newScope()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val compiledRulesRef = AtomicReference<CompiledDomainRules>(
-        DomainMatcher.compile(DefaultBlockRules.domains),
+        CompiledDomainRules.EMPTY,
     )
     private val allowPublicDnsFallbackRef = AtomicBoolean(
         BlockerRuntimeBridge.latestSettings.get()?.allowPublicDnsFallback == true,
@@ -451,8 +451,8 @@ class FocusVpnService : VpnService() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sentinel_notification)
-            .setContentTitle("Sentinel DNS Active")
-            .setContentText("Filtering blocked domains locally at native speed.")
+            .setContentTitle("Sentinel Website Blocker")
+            .setContentText("Blocking listed websites locally on your phone.")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)

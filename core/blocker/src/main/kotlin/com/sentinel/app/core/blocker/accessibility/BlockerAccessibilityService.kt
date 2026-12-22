@@ -55,9 +55,9 @@ class BlockerAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val compiledDomainsRef = AtomicReference<CompiledDomainRules>(
-        DomainMatcher.compile(DefaultBlockRules.domains + DefaultBlockRules.adultDomains),
+        CompiledDomainRules.EMPTY,
     )
-    private val blockedKeywordsRef = AtomicReference<Set<String>>(DefaultBlockRules.keywords.toSet())
+    private val blockedKeywordsRef = AtomicReference<Set<String>>(emptySet())
     private val appLimitsRef = AtomicReference<Map<String, AppLimit>>(emptyMap())
     private val settingsRef = AtomicReference<FocusShieldSettings>(
         BlockerRuntimeBridge.latestSettings.get() ?: FocusShieldSettings(),

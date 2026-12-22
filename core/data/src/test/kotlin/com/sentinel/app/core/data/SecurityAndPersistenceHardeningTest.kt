@@ -85,7 +85,7 @@ class SecurityAndPersistenceHardeningTest {
         assertTrue(recovered.isStrictLockEnabled, "Corrupted DataStore must not silently disable Strict Lock")
         assertTrue(recovered.storageRecoveryRequired, "Corrupted DataStore must flag storageRecoveryRequired")
         assertTrue(recovered.onboardingCompleted, "Corrupted DataStore must not bounce back to onboarding")
-        assertTrue(recovered.isAdultContentBlockEnabled)
+        assertFalse(recovered.isAdultContentBlockEnabled, "Adult blocking stays opt-in by default")
         assertTrue(settingsStore.hasSeededDefaults())
 
         // Saving fresh credentials clears storageRecoveryRequired cleanly.

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="device_admin_label">Sentinel</string>
-    <string name="device_admin_description">Adds uninstall friction while Strict Lock is on (requires deactivation before uninstall; full OS uninstall lock requires Device Owner setup). Everything stays on your phone.</string>
-    <string name="accessibility_service_description">Enforces daily app timers, blocks listed apps on launch, blocks websites in browsers, and guards Sentinel settings while Strict Lock is on. No data leaves your phone.</string>
+    <string name="device_admin_description">Makes Sentinel harder to uninstall on impulse while Strict Lock is on (full system uninstall lock requires Device Owner setup). Everything stays on your phone.</string>
+    <string name="accessibility_service_description">Tracks your daily app timers, blocks apps and websites you choose, and guards Sentinel settings while Strict Lock is on. Nothing leaves your phone.</string>
 </resources>

@@ -238,7 +238,7 @@ fun ShieldScreen(
             .fillMaxSize()
             .background(FocusColors.Canvas)
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Dedicated Storage Recovery Mode Card (shown when DataStore corruption / IOException triggered fail-closed mode)
@@ -347,9 +347,9 @@ fun ShieldScreen(
                         Text(
                             text = if (isManualLocked) {
                                 if (uiState.permissions.isDeviceOwner) {
-                                    "Strict Lock active (Device Owner mode: OS-enforced uninstall lock enabled)."
+                                    "Strict Lock is on. System-level uninstall lock is active."
                                 } else {
-                                    "Strict Lock active (Consumer mode: tamper friction enabled; OS-enforced uninstall lock requires Device Owner setup)."
+                                    "Strict Lock is on. Your apps, websites, and Sentinel settings are guarded. Full system uninstall lock requires Device Owner setup."
                                 }
                             } else if (!uiState.settings.hasCredentialsConfigured) {
                                 "Blocking is paused. Tap to set your password and pattern."
@@ -411,7 +411,7 @@ fun ShieldScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "Enable both Device Admin and Accessibility Service for tamper friction while Strict Lock is on (OS-level uninstall lock requires Device Owner setup).",
+                                    text = "Turn on both Device Admin and Accessibility so Sentinel can guard your settings while Strict Lock is on.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -477,14 +477,14 @@ fun ShieldScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Private DNS May Bypass Local DNS VPN",
+                                    text = "Private DNS is bypassing your extra blocker",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = FocusColors.Amber,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 val hostSuffix = uiState.permissions.privateDnsServerHost?.let { " ($it)" }.orEmpty()
                                 Text(
-                                    text = "Android Private DNS$hostSuffix or Chrome Secure DNS sends DNS traffic around the optional VPN. Browser guards still work as backup. Turn Private DNS off if you want full DNS blocking.",
+                                    text = "Android Private DNS$hostSuffix or Chrome Secure DNS skips around Sentinel's extra blocker. Your browser blocker still works, or you can turn Private DNS off in Settings for full blocking.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -822,14 +822,14 @@ fun ShieldScreen(
             PermissionChecklistCard(
                 icon = Icons.Default.AdminPanelSettings,
                 title = if (uiState.permissions.isDeviceOwner) {
-                    "Device Owner Mode"
+                    "Device Owner mode"
                 } else {
-                    "Device Admin (Consumer Mode)"
+                    "Device Admin"
                 },
                 subtitle = if (uiState.permissions.isDeviceOwner) {
-                    "OS-enforced uninstall lock active while Strict Lock is on"
+                    "Locks uninstall at the system level while Strict Lock is on"
                 } else {
-                    "Adds impulsive uninstall friction & revocation alerts (not OS-level Device Owner lock)"
+                    "Makes Sentinel harder to uninstall on impulse and alerts you if it gets turned off"
                 },
                 isGranted = uiState.permissions.deviceAdminGranted || uiState.permissions.isDeviceOwner,
                 grantedLabel = if (uiState.permissions.isDeviceOwner) "Owner" else "Active",
@@ -841,8 +841,8 @@ fun ShieldScreen(
         item {
             PermissionChecklistCard(
                 icon = Icons.Default.VpnLock,
-                title = "Deep DNS Shield (Optional)",
-                subtitle = "Extra on-device DNS blocker for unlisted browsers. Leave off if you use ProtonVPN or another VPN.",
+                title = "Extra website blocker (optional)",
+                subtitle = "Blocks websites in other browsers and apps on your phone. Leave it off if you use ProtonVPN or another VPN.",
                 isGranted = uiState.permissions.vpnRunning,
                 grantedLabel = "Active",
                 missingLabel = "Optional",
@@ -878,14 +878,14 @@ fun ShieldScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "Public DNS Fallback (Opt-In)",
+                                text = "Backup DNS (optional)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = FocusColors.TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Text(
-                            text = "Off by default. Sentinel always prefers your active network's DNS (preserving carrier IPv6/NAT64/DNS64). Enable only if your network DNS fails: unresolved queries may then fall back to Cloudflare (1.1.1.1 / 2606:4700:4700::1111) or Google (8.8.8.8 / 2001:4860:4860::8888).",
+                            text = "Off by default so Sentinel only uses your Wi-Fi or mobile carrier's DNS. Turn this on only if websites stop loading while the extra website blocker is on. When enabled, Sentinel can use Cloudflare or Google DNS as a backup.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FocusColors.TextSecondary,
                         )
@@ -1176,7 +1176,7 @@ private fun AboutSentinelDialog(
                     color = FocusColors.TextPrimary,
                 )
                 Text(
-                    text = "Offline & Private by Default: Sentinel has no Sentinel servers, accounts, or analytics. When Deep DNS Shield is active, Sentinel forwards non-blocked DNS queries only to your active network's DNS servers unless you explicitly opt in to Public DNS Fallback.",
+                    text = "Private by default: Sentinel has no servers, accounts, or tracking. When the extra website blocker is on, normal websites only use your Wi-Fi or mobile carrier's DNS unless you turn on Backup DNS.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.Emerald,
                 )
@@ -1396,7 +1396,7 @@ private fun StorageRecoveryModeCard(
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = "Storage Recovery Mode",
+                        text = "Settings need recovery",
                         style = MaterialTheme.typography.titleSmall,
                         color = if (isTimerReady) FocusColors.Emerald else FocusColors.Rose,
                         fontWeight = FontWeight.Bold,
@@ -1406,7 +1406,7 @@ private fun StorageRecoveryModeCard(
                     text = when {
                         isTimerReady -> "READY"
                         recoveryTimer.isActive -> "24H TIMER"
-                        else -> "FAIL-SAFE"
+                        else -> "LOCKED"
                     },
                     accentColor = when {
                         isTimerReady -> FocusColors.Emerald
@@ -1417,7 +1417,7 @@ private fun StorageRecoveryModeCard(
             }
 
             Text(
-                text = "Sentinel detected corrupted or unreadable settings storage and kept Strict Lock enabled to prevent a silent security reset. Your blocked apps, websites, and daily limits are stored separately and remain intact.",
+                text = "Your settings file could not be read, so Sentinel kept Strict Lock on to protect your blocks. Your blocked apps, websites, and daily limits are safe.",
                 style = MaterialTheme.typography.labelSmall,
                 color = FocusColors.TextSecondary,
             )
@@ -1425,7 +1425,7 @@ private fun StorageRecoveryModeCard(
             when {
                 !recoveryTimer.isActive -> {
                     Text(
-                        text = "To safely re-create your Master Password and 3×3 Pattern without weakening tamper protection, start the reboot-safe 24-hour recovery timer below.",
+                        text = "Start the 24-hour recovery timer below to set a new password and pattern.",
                         style = MaterialTheme.typography.labelSmall,
                         color = FocusColors.TextPrimary,
                     )
@@ -1438,7 +1438,7 @@ private fun StorageRecoveryModeCard(
                         border = BorderStroke(1.dp, FocusColors.Amber.copy(alpha = 0.75f)),
                     ) {
                         Text(
-                            text = "Start 24-Hour Storage Recovery",
+                            text = "Start 24-hour recovery timer",
                             color = FocusColors.Amber,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -1454,14 +1454,14 @@ private fun StorageRecoveryModeCard(
                     )
                     GradientProgressBar(progress = progress, height = 6.dp)
                     Text(
-                        text = "Recovery progress is mirrored independently of settings storage and survives phone restarts and offline mode. Return here when the countdown finishes to set new credentials.",
+                        text = "Your countdown keeps running offline and after restarts. Come back when it finishes to set a new password and pattern.",
                         style = MaterialTheme.typography.labelSmall,
                         color = FocusColors.TextSecondary,
                     )
                 }
                 else -> {
                     Text(
-                        text = "Your 24-hour waiting period is complete. Set a new Master Password, 3×3 Pattern, and Recovery Passcode to exit Storage Recovery Mode.",
+                        text = "Your 24-hour wait is over. Set a new password, pattern, and recovery code.",
                         style = MaterialTheme.typography.labelSmall,
                         color = FocusColors.Emerald,
                     )
@@ -1474,7 +1474,7 @@ private fun StorageRecoveryModeCard(
                         border = BorderStroke(1.dp, FocusColors.Emerald.copy(alpha = 0.8f)),
                     ) {
                         Text(
-                            text = "Set New Password & Pattern",
+                            text = "Set new password and pattern",
                             color = FocusColors.Emerald,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,

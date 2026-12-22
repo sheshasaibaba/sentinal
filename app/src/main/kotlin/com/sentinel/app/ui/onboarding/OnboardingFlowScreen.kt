@@ -419,13 +419,13 @@ private fun FeaturesPurposePage(
             )
             FeatureReasonCard(
                 icon = Icons.Default.AdminPanelSettings,
-                title = "Uninstall friction (Device Admin)",
-                purpose = "Adds an extra deactivation step before uninstall while Strict Lock is on (full OS uninstall lock requires Device Owner setup). Everything stays offline on your device.",
+                title = "Uninstall protection (Device Admin)",
+                purpose = "Adds an extra step before Sentinel can be uninstalled while Strict Lock is on. Everything stays on your phone.",
             )
             FeatureReasonCard(
                 icon = Icons.Default.VpnLock,
-                title = "Extra DNS blocker (Optional VPN)",
-                purpose = "Optional blocker for unlisted browsers. Leave it off if you use ProtonVPN or another VPN.",
+                title = "Extra website blocker (optional)",
+                purpose = "Optional blocker for other browsers and apps. Leave it off if you use ProtonVPN or another VPN.",
             )
         }
 

@@ -97,13 +97,13 @@ import kotlin.random.asKotlinRandom
 private const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
 private const val LOCKOUT_MS = 30_000L
 
-enum class EasyChallenge { SCHULTE_GRID, TACTILE_BLOCK_SLIDE }
-enum class MediumChallenge { MEMORY_MATCH, STROOP_CONFLICT, TRAFFIC_UNBLOCK, WORD_UNSCRAMBLE, MINI_SUDOKU }
-enum class HardChallenge { NEON_SYNTH_PAD, NEON_PULSE_LOCK, TILE_2048 }
+enum class EasyChallenge { TACTILE_BLOCK_SLIDE, MEMORY_MATCH, SCHULTE_GRID }
+enum class MediumChallenge { TRAFFIC_UNBLOCK, NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, MINI_SUDOKU }
+enum class HardChallenge { NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, TRAFFIC_UNBLOCK }
 
 /**
- * Guarantees strict Easy → Medium → Medium (distinct) → Hard escalation on every unlock run.
- * Impossible to roll an easy-easy-easy combo or see the same game twice in one session.
+ * Guarantees 4 distinct, pure-skill tactile/arcade/puzzle games per unlock run (zero word trivia,
+ * zero duplicate games in a single session, and no back-to-back repeats of Layer 2 or Layer 8).
  */
 data class GauntletGameLineup(
     val layer2Easy: EasyChallenge,
@@ -112,22 +112,40 @@ data class GauntletGameLineup(
     val layer8Hard: HardChallenge,
 ) {
     companion object {
+        @Volatile
+        private var lastGeneratedLineup: GauntletGameLineup? = null
+
         fun random(
             rng: SecureRandom = SecureRandom(),
             includeSudoku: Boolean = true,
+            previous: GauntletGameLineup? = null,
         ): GauntletGameLineup {
-            val mediumPool = if (includeSudoku) {
-                MediumChallenge.entries
-            } else {
-                MediumChallenge.entries.filter { it != MediumChallenge.MINI_SUDOKU }
+            val kotlinRng = java.util.Random(rng.nextLong())
+            val easyPool = EasyChallenge.entries.filter { it != previous?.layer2Easy }
+                .ifEmpty { EasyChallenge.entries }
+            val easy = easyPool[rng.nextInt(easyPool.size)]
+
+            val hardPool = HardChallenge.entries.filter { it != previous?.layer8Hard }
+                .ifEmpty { HardChallenge.entries }
+            val hard = hardPool[rng.nextInt(hardPool.size)]
+
+            val mediumPool = MediumChallenge.entries.filter { candidate ->
+                (includeSudoku || candidate != MediumChallenge.MINI_SUDOKU) &&
+                    candidate.name != hard.name
             }
-            val mediums = mediumPool.shuffled(java.util.Random(rng.nextLong()))
+            val mediums = mediumPool.shuffled(kotlinRng)
             return GauntletGameLineup(
-                layer2Easy = EasyChallenge.entries[rng.nextInt(EasyChallenge.entries.size)],
+                layer2Easy = easy,
                 layer4Medium = mediums[0],
                 layer6Medium = mediums[1],
-                layer8Hard = HardChallenge.entries[rng.nextInt(HardChallenge.entries.size)],
+                layer8Hard = hard,
             )
+        }
+
+        fun nextSessionLineup(includeSudoku: Boolean): GauntletGameLineup {
+            val next = random(includeSudoku = includeSudoku, previous = lastGeneratedLineup)
+            lastGeneratedLineup = next
+            return next
         }
     }
 }
@@ -185,9 +203,9 @@ fun UnlockGauntletScreen(
     // Bumped on every hard reset so ALL per-layer state (typed text, game progress) is discarded.
     var resetNonce by remember { mutableIntStateOf(0) }
     val effectiveLockedUntilElapsedMs = persistedLockedUntilElapsedMs
-    // Fresh rotating mini-game lineup on every unlock attempt and every hard reset (zero muscle memory).
+    // Fresh rotating mini-game lineup on every unlock attempt and every hard reset (no back-to-back repeats).
     val gameLineup = remember(resetNonce, includeSudokuInGauntlet) {
-        GauntletGameLineup.random(includeSudoku = includeSudokuInGauntlet)
+        GauntletGameLineup.nextSessionLineup(includeSudoku = includeSudokuInGauntlet)
     }
 
     val hardReset: (String?) -> Unit = { message ->
@@ -729,8 +747,9 @@ private fun EasyTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        EasyChallenge.SCHULTE_GRID -> "Step $layerNumber: Number grid"
                         EasyChallenge.TACTILE_BLOCK_SLIDE -> "Step $layerNumber: Sliding puzzle"
+                        EasyChallenge.MEMORY_MATCH -> "Step $layerNumber: Memory match"
+                        EasyChallenge.SCHULTE_GRID -> "Step $layerNumber: 1-to-25 number grid"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FocusColors.TextPrimary,
@@ -740,8 +759,9 @@ private fun EasyTierGameStep(
                 StatusPill(text = "EASY", accentColor = FocusColors.Emerald)
             }
             when (challenge) {
-                EasyChallenge.SCHULTE_GRID -> SchulteGridGame(onCompleted = onSuccess)
                 EasyChallenge.TACTILE_BLOCK_SLIDE -> TactileBlockSlideGame(onSolved = onSuccess)
+                EasyChallenge.MEMORY_MATCH -> MemoryMatchGame(onCompleted = onSuccess)
+                EasyChallenge.SCHULTE_GRID -> SchulteGridGame(onCompleted = onSuccess)
             }
         }
     }
@@ -762,10 +782,10 @@ private fun MediumTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        MediumChallenge.MEMORY_MATCH -> "Step $layerNumber: Memory card match"
-                        MediumChallenge.STROOP_CONFLICT -> "Step $layerNumber: Color match"
                         MediumChallenge.TRAFFIC_UNBLOCK -> "Step $layerNumber: Traffic unblock (×3)"
-                        MediumChallenge.WORD_UNSCRAMBLE -> "Step $layerNumber: Word unscramble"
+                        MediumChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Neon pulse lock"
+                        MediumChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Neon memory pad"
+                        MediumChallenge.TILE_2048 -> "Step $layerNumber: 2048 (reach 128)"
                         MediumChallenge.MINI_SUDOKU -> "Step $layerNumber: Mini Sudoku 6×6"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -776,10 +796,10 @@ private fun MediumTierGameStep(
                 StatusPill(text = "MEDIUM", accentColor = FocusColors.Amber)
             }
             when (challenge) {
-                MediumChallenge.MEMORY_MATCH -> MemoryMatchGame(onCompleted = onSuccess)
-                MediumChallenge.STROOP_CONFLICT -> StroopConflictGame(onCompleted = onSuccess)
                 MediumChallenge.TRAFFIC_UNBLOCK -> TrafficUnblockGame(onSolved = onSuccess)
-                MediumChallenge.WORD_UNSCRAMBLE -> WordUnscrambleGame(onCompleted = onSuccess)
+                MediumChallenge.NEON_PULSE_LOCK -> NeonPulseLockGame(onCompleted = onSuccess)
+                MediumChallenge.NEON_SYNTH_PAD -> NeonSynthPadGame(onCompleted = onSuccess)
+                MediumChallenge.TILE_2048 -> Tile2048Game(onCompleted = onSuccess)
                 MediumChallenge.MINI_SUDOKU -> MiniSudokuGame(onSolved = onSuccess)
             }
         }
@@ -801,9 +821,10 @@ private fun HardTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        HardChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Memory pad"
-                        HardChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Pulse lock"
+                        HardChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Neon memory pad"
+                        HardChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Neon pulse lock"
                         HardChallenge.TILE_2048 -> "Step $layerNumber: 2048 (reach 128)"
+                        HardChallenge.TRAFFIC_UNBLOCK -> "Step $layerNumber: Traffic unblock (×3)"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FocusColors.TextPrimary,
@@ -816,6 +837,7 @@ private fun HardTierGameStep(
                 HardChallenge.NEON_SYNTH_PAD -> NeonSynthPadGame(onCompleted = onSuccess)
                 HardChallenge.NEON_PULSE_LOCK -> NeonPulseLockGame(onCompleted = onSuccess)
                 HardChallenge.TILE_2048 -> Tile2048Game(onCompleted = onSuccess)
+                HardChallenge.TRAFFIC_UNBLOCK -> TrafficUnblockGame(onSolved = onSuccess)
             }
         }
     }

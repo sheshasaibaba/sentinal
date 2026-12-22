@@ -82,6 +82,7 @@ fun BlocksScreen(
     var websiteInput by remember { mutableStateOf("") }
     var adultWebsiteInput by remember { mutableStateOf("") }
     var showAddAppBrowserDialog by remember { mutableStateOf(false) }
+    var showEnableAdultConfirmDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.feedbackMessage) {
         if (uiState.feedbackMessage != null) {
@@ -101,6 +102,42 @@ fun BlocksScreen(
             onSelectApp = { pkg, name ->
                 showAddAppBrowserDialog = false
                 onAddCustomBrowser(pkg, name)
+            },
+        )
+    }
+
+    if (showEnableAdultConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showEnableAdultConfirmDialog = false },
+            containerColor = FocusColors.SurfaceCard,
+            title = {
+                Text(
+                    text = "Turn on adult website blocking?",
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "This blocks over 930,000 adult websites. If Strict Lock is on, turning this off later will take some time and require going through the unlock gauntlet. Are you sure you want to turn it on?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEnableAdultConfirmDialog = false
+                        onToggleAdultContentBlock(true, false)
+                    },
+                ) {
+                    Text("Turn on", color = FocusColors.Rose, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableAdultConfirmDialog = false }) {
+                    Text("Cancel", color = FocusColors.TextSecondary)
+                }
             },
         )
     }
@@ -139,7 +176,7 @@ fun BlocksScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Block apps from opening/installing & sinkhole sites across browsers + in-app tabs",
+                        text = "Block distracting apps and websites across your browsers and in-app links",
                         style = MaterialTheme.typography.bodySmall,
                         color = FocusColors.TextSecondary,
                     )
@@ -327,7 +364,7 @@ fun BlocksScreen(
             Spacer(modifier = Modifier.height(8.dp))
             SectionHeader(
                 title = "Websites (All Browsers)",
-                subtitle = "Sinkholed via Local DNS VPN, Browsers & In-App Custom Tabs",
+                subtitle = "Blocked in your browsers, in-app links, and the optional website blocker",
                 trailing = {
                     StatusPill(text = "${uiState.websites.size} blocked", accentColor = FocusColors.Rose)
                 },
@@ -398,7 +435,7 @@ fun BlocksScreen(
             Spacer(modifier = Modifier.height(6.dp))
             SectionHeader(
                 title = "Adult content",
-                subtitle = "Built-in protection across ${DefaultBlockRules.adultDomains.size}+ Western, Indian, and Asian adult sites",
+                subtitle = "Built-in list covering over 930,000 adult websites",
             )
         }
 
@@ -424,13 +461,13 @@ fun BlocksScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Block adult websites by default",
+                            text = "Block adult websites",
                             style = MaterialTheme.typography.titleSmall,
                             color = FocusColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Blocks ${DefaultBlockRules.adultDomains.size} major Western, Indian, and Asian adult domains and subdomains while Sentinel is on.",
+                            text = "Off by default. Blocks over 930,000 adult websites and subdomains when turned on.",
                             style = MaterialTheme.typography.labelSmall,
                             color = FocusColors.TextSecondary,
                         )
@@ -438,7 +475,11 @@ fun BlocksScreen(
                     Switch(
                         checked = uiState.isAdultContentBlockEnabled,
                         onCheckedChange = { enable ->
-                            onToggleAdultContentBlock(enable, uiState.isStrictLockEnabled)
+                            if (enable) {
+                                showEnableAdultConfirmDialog = true
+                            } else {
+                                onToggleAdultContentBlock(false, uiState.isStrictLockEnabled)
+                            }
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,

@@ -119,7 +119,7 @@ class SettingsDataStore internal constructor(
             customBrowserPackages = prefs[Keys.CUSTOM_BROWSER_PACKAGES].orEmpty(),
             blockUnsupportedBrowsers = prefs[Keys.BLOCK_UNSUPPORTED_BROWSERS] ?: false,
             includeSudokuInGauntlet = prefs[Keys.INCLUDE_SUDOKU_IN_GAUNTLET] ?: false,
-            isAdultContentBlockEnabled = prefs[Keys.IS_ADULT_CONTENT_BLOCK_ENABLED] ?: true,
+            isAdultContentBlockEnabled = prefs[Keys.IS_ADULT_CONTENT_BLOCK_ENABLED] ?: false,
             storageRecoveryRequired = isRecovery,
             allowPublicDnsFallback = prefs[Keys.ALLOW_PUBLIC_DNS_FALLBACK] ?: false,
         )
@@ -440,7 +440,6 @@ class SettingsDataStore internal constructor(
         fun createRecoveryPreferences(): Preferences = preferencesOf(
             Keys.STORAGE_RECOVERY_MODE to true,
             Keys.IS_STRICT_LOCK_ENABLED to true,
-            Keys.IS_ADULT_CONTENT_BLOCK_ENABLED to true,
             Keys.DISCLOSURE_ACCEPTED to true,
             Keys.ONBOARDING_COMPLETED to true,
             Keys.DEFAULTS_SEEDED to true,
