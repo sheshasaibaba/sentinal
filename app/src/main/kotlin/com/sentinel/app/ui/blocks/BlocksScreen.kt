@@ -62,6 +62,13 @@ import com.sentinel.app.ui.theme.SectionHeader
 import com.sentinel.app.ui.theme.ShadcnCard
 import com.sentinel.app.ui.theme.StatusPill
 
+private data class PendingBlockConfirm(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val onConfirm: () -> Unit,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BlocksScreen(
@@ -82,7 +89,17 @@ fun BlocksScreen(
     var websiteInput by remember { mutableStateOf("") }
     var adultWebsiteInput by remember { mutableStateOf("") }
     var showAddAppBrowserDialog by remember { mutableStateOf(false) }
-    var showEnableAdultConfirmDialog by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<PendingBlockConfirm?>(null) }
+
+    val confirmBeforeGuardedAdd: (title: String, detail: String, confirmLabel: String, action: () -> Unit) -> Unit =
+        { title, detail, confirmLabel, action ->
+            pendingConfirm = PendingBlockConfirm(
+                title = title,
+                message = "$detail If Strict Lock is on, removing or turning this off later will take some time and require going through the unlock gauntlet. Are you sure?",
+                confirmLabel = confirmLabel,
+                onConfirm = action,
+            )
+        }
 
     LaunchedEffect(uiState.feedbackMessage) {
         if (uiState.feedbackMessage != null) {
@@ -101,25 +118,31 @@ fun BlocksScreen(
             onDismiss = { showAddAppBrowserDialog = false },
             onSelectApp = { pkg, name ->
                 showAddAppBrowserDialog = false
-                onAddCustomBrowser(pkg, name)
+                confirmBeforeGuardedAdd(
+                    "Monitor $name?",
+                    "Sentinel will block listed websites inside $name.",
+                    "Add browser",
+                ) {
+                    onAddCustomBrowser(pkg, name)
+                }
             },
         )
     }
 
-    if (showEnableAdultConfirmDialog) {
+    pendingConfirm?.let { confirm ->
         AlertDialog(
-            onDismissRequest = { showEnableAdultConfirmDialog = false },
+            onDismissRequest = { pendingConfirm = null },
             containerColor = FocusColors.SurfaceCard,
             title = {
                 Text(
-                    text = "Turn on adult website blocking?",
+                    text = confirm.title,
                     color = FocusColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
             },
             text = {
                 Text(
-                    text = "This blocks over 930,000 adult websites. If Strict Lock is on, turning this off later will take some time and require going through the unlock gauntlet. Are you sure you want to turn it on?",
+                    text = confirm.message,
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -127,15 +150,15 @@ fun BlocksScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showEnableAdultConfirmDialog = false
-                        onToggleAdultContentBlock(true, false)
+                        pendingConfirm = null
+                        confirm.onConfirm()
                     },
                 ) {
-                    Text("Turn on", color = FocusColors.Rose, fontWeight = FontWeight.Bold)
+                    Text(confirm.confirmLabel, color = FocusColors.Rose, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEnableAdultConfirmDialog = false }) {
+                TextButton(onClick = { pendingConfirm = null }) {
                     Text("Cancel", color = FocusColors.TextSecondary)
                 }
             },
@@ -244,7 +267,13 @@ fun BlocksScreen(
                                 isStrictLockEnabled = uiState.isStrictLockEnabled,
                                 onClick = {
                                     if (existingTarget == null) {
-                                        onAddUninstalledApp(preset.displayName)
+                                        confirmBeforeGuardedAdd(
+                                            "Block ${preset.displayName}?",
+                                            "This blocks opening ${preset.displayName}, installing it, and visiting its website.",
+                                            "Block",
+                                        ) {
+                                            onAddUninstalledApp(preset.displayName)
+                                        }
                                     } else {
                                         onRequestDeleteTarget(existingTarget, uiState.isStrictLockEnabled)
                                     }
@@ -260,7 +289,15 @@ fun BlocksScreen(
                     }
                     if (unblockedSocials.isNotEmpty()) {
                         OutlinedButton(
-                            onClick = { onAddPopularAppsBatch(unblockedSocials) },
+                            onClick = {
+                                confirmBeforeGuardedAdd(
+                                    "Block ${unblockedSocials.size} social apps?",
+                                    "This blocks opening, installing, and visiting ${unblockedSocials.joinToString(", ")}.",
+                                    "Block all",
+                                ) {
+                                    onAddPopularAppsBatch(unblockedSocials)
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, FocusColors.Rose.copy(alpha = 0.55f)),
@@ -324,9 +361,16 @@ fun BlocksScreen(
                 )
                 GradientButton(
                     onClick = {
-                        if (appNameInput.isNotBlank()) {
-                            onAddUninstalledApp(appNameInput)
-                            appNameInput = ""
+                        val trimmed = appNameInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            confirmBeforeGuardedAdd(
+                                "Block $trimmed?",
+                                "This blocks opening $trimmed and its website.",
+                                "Block",
+                            ) {
+                                onAddUninstalledApp(trimmed)
+                                appNameInput = ""
+                            }
                         }
                     },
                 ) {
@@ -398,9 +442,16 @@ fun BlocksScreen(
                 )
                 GradientButton(
                     onClick = {
-                        if (websiteInput.isNotBlank()) {
-                            onAddWebsite(websiteInput)
-                            websiteInput = ""
+                        val trimmed = websiteInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            confirmBeforeGuardedAdd(
+                                "Block $trimmed?",
+                                "This blocks $trimmed across your browsers and in-app links.",
+                                "Block",
+                            ) {
+                                onAddWebsite(trimmed)
+                                websiteInput = ""
+                            }
                         }
                     },
                 ) {
@@ -476,7 +527,13 @@ fun BlocksScreen(
                         checked = uiState.isAdultContentBlockEnabled,
                         onCheckedChange = { enable ->
                             if (enable) {
-                                showEnableAdultConfirmDialog = true
+                                confirmBeforeGuardedAdd(
+                                    "Turn on adult website blocking?",
+                                    "This blocks over 930,000 adult websites.",
+                                    "Turn on",
+                                ) {
+                                    onToggleAdultContentBlock(true, false)
+                                }
                             } else {
                                 onToggleAdultContentBlock(false, uiState.isStrictLockEnabled)
                             }
@@ -515,9 +572,16 @@ fun BlocksScreen(
                     )
                     GradientButton(
                         onClick = {
-                            if (adultWebsiteInput.isNotBlank()) {
-                                onAddWebsite(adultWebsiteInput)
-                                adultWebsiteInput = ""
+                            val trimmed = adultWebsiteInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                confirmBeforeGuardedAdd(
+                                    "Block $trimmed?",
+                                    "This blocks $trimmed across your browsers and in-app links.",
+                                    "Block",
+                                ) {
+                                    onAddWebsite(trimmed)
+                                    adultWebsiteInput = ""
+                                }
                             }
                         },
                         modifier = Modifier.height(52.dp),
@@ -573,7 +637,17 @@ fun BlocksScreen(
                     Switch(
                         checked = uiState.blockUnsupportedBrowsers,
                         onCheckedChange = { enable ->
-                            onToggleBlockUnsupportedBrowsers(enable, uiState.isStrictLockEnabled)
+                            if (enable) {
+                                confirmBeforeGuardedAdd(
+                                    "Block unsupported browsers?",
+                                    "Any unlisted or newly installed browser will be blocked.",
+                                    "Turn on",
+                                ) {
+                                    onToggleBlockUnsupportedBrowsers(true, false)
+                                }
+                            } else {
+                                onToggleBlockUnsupportedBrowsers(false, uiState.isStrictLockEnabled)
+                            }
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
