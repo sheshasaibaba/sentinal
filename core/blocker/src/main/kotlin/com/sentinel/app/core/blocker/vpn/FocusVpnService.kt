@@ -32,6 +32,9 @@ import com.sentinel.app.core.blocker.domain.CompiledDomainRules
 import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import com.sentinel.app.core.data.model.BlockSource
+import com.sentinel.app.core.data.rewire.PolicyEvaluator
+import com.sentinel.app.core.data.rewire.RewireState
+import java.time.LocalTime
 import com.sentinel.app.core.data.repository.DefaultBlockRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -299,8 +302,27 @@ class FocusVpnService : VpnService() {
         forwarder: DnsUpstreamForwarder<Network>,
         writeToTun: (ByteArray) -> Unit,
     ) {
-        // 1. Blocked-domain check ALWAYS runs BEFORE cache and BEFORE any upstream call
-        if (DomainMatcher.isBlocked(query.domain, compiledRulesRef.get())) {
+        // 1. Rewire Mode domain policy check (runs before static sinkhole so WEB_ONLY_WINDOW / ALLOWED pass through)
+        val rewireSchedules = BlockerRuntimeBridge.latestRewireSchedules.get()
+        val rewireDecision = if (rewireSchedules.isNotEmpty()) {
+            val nowTime = LocalTime.now()
+            PolicyEvaluator.evaluateDomain(
+                domain = query.domain,
+                schedules = rewireSchedules,
+                nowEpochMs = System.currentTimeMillis(),
+                minuteOfDay = nowTime.hour * 60 + nowTime.minute,
+            )
+        } else {
+            null
+        }
+        val shouldSinkhole = when {
+            rewireDecision != null -> rewireDecision.state != RewireState.ALLOWED &&
+                rewireDecision.state != RewireState.WEB_ONLY_WINDOW
+            else -> DomainMatcher.isBlocked(query.domain, compiledRulesRef.get())
+        }
+
+        // 2. Blocked-domain check ALWAYS runs BEFORE cache and BEFORE any upstream call
+        if (shouldSinkhole) {
             diagnostics.blockedSinkholes.incrementAndGet()
             val sinkhole = DnsPacketParser.buildSinkholeResponse(readBuffer, query)
             writeToTun(sinkhole)

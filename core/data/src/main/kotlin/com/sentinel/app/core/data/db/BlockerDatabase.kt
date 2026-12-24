@@ -24,13 +24,17 @@ class BlockerTypeConverters {
         AppLimitEntity::class,
         BlockedTargetEntity::class,
         BlockLogEntity::class,
+        RewireScheduleEntity::class,
+        RewireBypassLogEntity::class,
+        RewirePolicySnapshotEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(BlockerTypeConverters::class)
 abstract class BlockerDatabase : RoomDatabase() {
     abstract fun blockerDao(): BlockerDao
+    abstract fun rewireDao(): RewireDao
 
     companion object {
         private const val DB_NAME = "focusshield.db"
@@ -98,6 +102,92 @@ abstract class BlockerDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from v2 to v3 adding Rewire Mode tables.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `rewire_schedules` (
+                        `targetId` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `packageName` TEXT,
+                        `domainsCsv` TEXT NOT NULL,
+                        `phaseLevel` INTEGER NOT NULL,
+                        `phaseStartedAtMs` INTEGER NOT NULL,
+                        `holdUntilEpochMs` INTEGER NOT NULL,
+                        `openCountToday` INTEGER NOT NULL,
+                        `dailyOpenCap` INTEGER NOT NULL,
+                        `quietStartMinute` INTEGER,
+                        `quietEndMinute` INTEGER,
+                        `allowedWindowsEncoded` TEXT NOT NULL,
+                        `sessionCapMinutes` INTEGER NOT NULL,
+                        `cooldownMinutes` INTEGER NOT NULL,
+                        `dailyPassesMax` INTEGER NOT NULL,
+                        `dailyPassesRemaining` INTEGER NOT NULL,
+                        `activeSessionUntilEpochMs` INTEGER NOT NULL,
+                        `lastExitEpochMs` INTEGER NOT NULL,
+                        `lastResetDate` TEXT NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        PRIMARY KEY(`targetId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_rewire_schedules_packageName`
+                    ON `rewire_schedules` (`packageName`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_rewire_schedules_enabled`
+                    ON `rewire_schedules` (`enabled`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `rewire_bypass_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `targetId` TEXT NOT NULL,
+                        `phaseLevel` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `intentionText` TEXT NOT NULL,
+                        `isPass` INTEGER NOT NULL,
+                        `heldPhase48h` INTEGER NOT NULL,
+                        `timestampEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_rewire_bypass_logs_targetId`
+                    ON `rewire_bypass_logs` (`targetId`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_rewire_bypass_logs_timestampEpochMs`
+                    ON `rewire_bypass_logs` (`timestampEpochMs`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `rewire_policy_snapshots` (
+                        `targetId` TEXT NOT NULL,
+                        `stateName` TEXT NOT NULL,
+                        `phaseLevel` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `webFallbackUrl` TEXT,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`targetId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var instance: BlockerDatabase? = null
 
@@ -108,7 +198,7 @@ abstract class BlockerDatabase : RoomDatabase() {
                     BlockerDatabase::class.java,
                     DB_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -6,9 +6,11 @@ import com.sentinel.app.core.blocker.BlockerRuntimeBridge
 import com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver
 import com.sentinel.app.core.data.DataModuleFactory
 import com.sentinel.app.core.data.repository.BlocklistRepository
+import com.sentinel.app.core.data.repository.RewireRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
 import com.sentinel.app.ui.overlay.BlockedOverlayActivity
 import com.sentinel.app.util.InstalledAppsProvider
+import com.sentinel.app.worker.RewirePhaseWorker
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,8 @@ class AppContainer(context: Context) {
 
     val blocklistRepository: BlocklistRepository =
         DataModuleFactory.createBlocklistRepository(appContext)
+    val rewireRepository: RewireRepository =
+        DataModuleFactory.createRewireRepository(appContext)
     val settingsRepository: SettingsRepository =
         DataModuleFactory.createSettingsRepository(appContext)
     val installedAppsProvider: InstalledAppsProvider =
@@ -32,11 +36,23 @@ class AppContainer(context: Context) {
 
     init {
         BlockerRuntimeBridge.blocklistRepository = blocklistRepository
+        BlockerRuntimeBridge.rewireRepository = rewireRepository
         BlockerRuntimeBridge.settingsRepository = settingsRepository
         BlockerRuntimeBridge.overlayLauncher = BlockedOverlayActivity::launch
+        BlockerRuntimeBridge.rewireGateLauncher = BlockedOverlayActivity::launchRewireGate
         BlockerRuntimeBridge.isDeviceAdminLocked = {
             BlockerRuntimeBridge.latestSettings.get()?.isStrictAntiTamperEnforced() == true
         }
+
+        // Keep BlockerRuntimeBridge.latestRewireSchedules hot for zero-IO service checks.
+        appScope.launch {
+            rewireRepository.enabledSchedules.collect { schedules ->
+                BlockerRuntimeBridge.latestRewireSchedules.set(schedules)
+            }
+        }
+
+        // Schedule daily Rewire Mode phase transition evaluation.
+        RewirePhaseWorker.scheduleDaily(appContext)
 
         // Keep BlockerRuntimeBridge.latestSettings hot so services, receivers, and overlays
         // have an immediate consistent snapshot without waiting on a fresh DataStore read.

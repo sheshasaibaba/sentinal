@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         ShieldViewModel.Factory(
             settingsRepository = appContainer.settingsRepository,
             blocklistRepository = appContainer.blocklistRepository,
+            rewireRepository = appContainer.rewireRepository,
             vpnRunningFlow = BlockerRuntimeBridge.vpnRunning,
             accessibilityRunningFlow = BlockerRuntimeBridge.accessibilityRunning,
         )

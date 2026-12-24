@@ -130,6 +130,18 @@ interface BlockerDao {
     fun observeBlockCountSince(sinceEpochMs: Long): Flow<Int>
 
     @Query(
+        "SELECT COUNT(*) FROM block_logs " +
+            "WHERE timestampEpochMs >= :sinceEpochMs AND source IN ('DNS_VPN', 'ACCESSIBILITY_BROWSER')",
+    )
+    fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int>
+
+    @Query(
+        "SELECT COUNT(*) FROM block_logs " +
+            "WHERE timestampEpochMs >= :sinceEpochMs AND source IN ('APP_TIMER', 'ACCESSIBILITY_PLAY_STORE')",
+    )
+    fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int>
+
+    @Query(
         "SELECT target, COUNT(*) AS count FROM block_logs " +
             "WHERE timestampEpochMs >= :sinceEpochMs AND target != '' " +
             "GROUP BY target ORDER BY count DESC LIMIT :limit",

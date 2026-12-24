@@ -26,6 +26,9 @@ import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import com.sentinel.app.core.data.model.AppLimit
 import com.sentinel.app.core.data.model.BlockSource
 import com.sentinel.app.core.data.model.FocusShieldSettings
+import com.sentinel.app.core.data.rewire.PolicyEvaluator
+import com.sentinel.app.core.data.rewire.RewireState
+import java.time.LocalTime
 import com.sentinel.app.core.data.repository.DefaultBlockRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +70,11 @@ class BlockerAccessibilityService : AccessibilityService() {
     private val lastBlockTimestampMs = AtomicLong(0L)
     @Volatile
     private var lastBlockedPackage: String? = null
+
+    @Volatile
+    private var activeRewirePackage: String? = null
+
+    private val lastRewireGateTimestampMs = AtomicLong(0L)
     private val lastBackNotifyTimestampMs = AtomicLong(0L)
     private val lastBlockLogTimestampMs = AtomicLong(0L)
     private val lastContentScanMs = AtomicLong(0L)
@@ -226,6 +234,68 @@ class BlockerAccessibilityService : AccessibilityService() {
             } else {
                 lastSettingsClassName = null
                 lastSettingsMentionedSentinel = false
+            }
+
+            // Rewire Mode exit tracking: when foreground leaves an active Rewire app, record exit for cooldown.
+            val prevRewirePkg = activeRewirePackage
+            if (prevRewirePkg != null && prevRewirePkg != pkg && !ScreenGuardEvaluator.isTransientSystemPackage(pkg)) {
+                activeRewirePackage = null
+                serviceScope.launch {
+                    BlockerRuntimeBridge.rewireRepository?.recordAppExit(prevRewirePkg)
+                }
+            }
+        }
+
+        // Rewire Mode evaluation (independent of Strict Mode — works with or without Strict Mode).
+        val rewireSchedules = BlockerRuntimeBridge.latestRewireSchedules.get()
+        if (!isSettingsPkg && rewireSchedules.isNotEmpty()) {
+            val nowMs = System.currentTimeMillis()
+            val localTime = LocalTime.now()
+            val minuteOfDay = localTime.hour * 60 + localTime.minute
+            val rewireDecision = PolicyEvaluator.evaluateApp(pkg, rewireSchedules, nowMs, minuteOfDay)
+            if (rewireDecision != null) {
+                when (rewireDecision.state) {
+                    RewireState.ALLOWED -> {
+                        activeRewirePackage = pkg
+                        return
+                    }
+                    RewireState.FRICTION_GATE,
+                    RewireState.WEB_ONLY_WINDOW,
+                    RewireState.COOLDOWN -> {
+                        val nowElapsed = SystemClock.elapsedRealtime()
+                        val lastGate = lastRewireGateTimestampMs.get()
+                        if (lastGate == 0L || nowElapsed - lastGate >= BLOCK_DEBOUNCE_MS) {
+                            if (lastRewireGateTimestampMs.compareAndSet(lastGate, nowElapsed)) {
+                                val displayName = rewireSchedules
+                                    .firstOrNull { it.targetId == rewireDecision.targetId }
+                                    ?.displayName ?: pkg
+                                BlockerRuntimeBridge.rewireGateLauncher?.invoke(
+                                    this,
+                                    pkg,
+                                    displayName,
+                                    rewireDecision,
+                                )
+                            }
+                        }
+                        return
+                    }
+                    RewireState.HARD_BLOCK -> {
+                        val displayName = rewireSchedules
+                            .firstOrNull { it.targetId == rewireDecision.targetId }
+                            ?.displayName ?: pkg
+                        executeBlock(
+                            pkg,
+                            GuardDecision.Block(
+                                source = BlockSource.APP_TIMER,
+                                matchedTarget = displayName,
+                                reason = rewireDecision.reason,
+                                action = GuardAction.BLOCK_AND_RETURN_HOME,
+                                requireHomeAction = true,
+                            ),
+                        )
+                        return
+                    }
+                }
             }
         }
 

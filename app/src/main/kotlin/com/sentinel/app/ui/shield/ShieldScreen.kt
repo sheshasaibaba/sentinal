@@ -104,6 +104,7 @@ fun ShieldScreen(
     onStartStorageRecoveryTimer: () -> Unit = {},
     onCompleteStorageRecoveryReset: () -> Unit = {},
     onClearRecentBlocks: () -> Unit = {},
+    onOpenRewireApps: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var editingNote by remember { mutableStateOf(false) }
@@ -111,6 +112,8 @@ fun ShieldScreen(
     var showMissingPermissionsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showClearRecentDialog by remember { mutableStateOf(false) }
+    var schedulesExpanded by rememberSaveable { mutableStateOf(false) }
+    var permissionsExpanded by rememberSaveable { mutableStateOf(false) }
     var recentBlocksExpanded by rememberSaveable { mutableStateOf(false) }
     var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
     var noteDraft by remember(uiState.settings.motivationNote) {
@@ -249,6 +252,64 @@ fun ShieldScreen(
                     onStart24HourRecovery = onStartStorageRecoveryTimer,
                     onCompleteRecoveryReset = onCompleteStorageRecoveryReset,
                 )
+            }
+        }
+
+        // Rewire Mode Card (always visible, independent of Strict Mode)
+        item {
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = if (uiState.activeRewireCount > 0) {
+                    FocusColors.Indigo.copy(alpha = 0.65f)
+                } else {
+                    FocusColors.HairlineBorder
+                },
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Rewire Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (uiState.activeRewireCount > 0) {
+                                    "${uiState.activeRewireCount} target(s) active · Highest Phase ${uiState.activeRewireMaxPhase}/4 · Independent of Strict Mode"
+                                } else {
+                                    "4-phase gradual habit unwind · Works with or without Strict Mode"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        StatusPill(
+                            text = if (uiState.activeRewireCount > 0) "ACTIVE" else "4-PHASE",
+                            accentColor = if (uiState.activeRewireCount > 0) FocusColors.Indigo else FocusColors.TextMuted,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenRewireApps,
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = if (uiState.activeRewireCount > 0) "Manage Rewire Apps" else "Pick an App to Rewire",
+                            color = FocusColors.Indigo,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
 
@@ -569,142 +630,210 @@ fun ShieldScreen(
                         }
                     }
 
-                    if (uiState.mostResistedTargets.isNotEmpty()) {
-                        val maxCount = uiState.mostResistedTargets.maxOf { it.count }.coerceAtLeast(1)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(FocusColors.SurfaceElevated)
-                                .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(12.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "MOST-RESISTED THIS WEEK",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = FocusColors.TextMuted,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            for (stat in uiState.mostResistedTargets) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = stat.target,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = FocusColors.TextPrimary,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = "${stat.count} blocked",
-                                            style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                                            color = FocusColors.Rose,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                    GradientProgressBar(
-                                        progress = stat.count.toFloat() / maxCount.toFloat(),
-                                        height = 5.dp,
-                                        brush = Brush.horizontalGradient(listOf(FocusColors.Rose, FocusColors.Amber)),
-                                    )
-                                }
+                    val categoryMax = maxOf(uiState.weeklyWebsiteBlockCount, uiState.weeklyAppBlockCount, 1)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FocusColors.SurfaceElevated)
+                            .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Websites",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FocusColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${uiState.weeklyWebsiteBlockCount} blocked",
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
+                                    color = FocusColors.Rose,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
                             }
+                            GradientProgressBar(
+                                progress = if (uiState.weeklyWebsiteBlockCount > 0) {
+                                    uiState.weeklyWebsiteBlockCount.toFloat() / categoryMax.toFloat()
+                                } else {
+                                    0f
+                                },
+                                height = 5.dp,
+                                brush = Brush.horizontalGradient(listOf(FocusColors.Rose, FocusColors.Amber)),
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Apps",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FocusColors.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "${uiState.weeklyAppBlockCount} blocked",
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
+                                    color = FocusColors.Indigo,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            GradientProgressBar(
+                                progress = if (uiState.weeklyAppBlockCount > 0) {
+                                    uiState.weeklyAppBlockCount.toFloat() / categoryMax.toFloat()
+                                } else {
+                                    0f
+                                },
+                                height = 5.dp,
+                                brush = Brush.horizontalGradient(listOf(FocusColors.Indigo, FocusColors.Emerald)),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Scheduled Focus Profiles Card
+        // Scheduled Focus Profiles (Collapsible Tray)
         item {
-            SectionHeader(
-                title = "Scheduled Focus Profiles",
-                subtitle = "Auto-engage Strict Lock during your focus or sleep windows",
-            )
-        }
-
-        item {
+            val enabledScheduleCount = uiState.settings.schedules.count { it.enabled }
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (schedule in uiState.settings.schedules) {
-                        val isNowActive = uiState.activeScheduleName == schedule.name
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(FocusColors.SurfaceElevated)
-                                .border(
-                                    1.dp,
-                                    if (isNowActive) FocusColors.Emerald.copy(alpha = 0.55f) else FocusColors.HairlineBorder,
-                                    RoundedCornerShape(12.dp),
-                                )
-                                .clickable {
-                                    if (!isEffectivelyLocked) {
-                                        editingSchedule = schedule
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { schedulesExpanded = !schedulesExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Schedule,
-                                    contentDescription = null,
-                                    tint = if (isNowActive) FocusColors.Emerald else if (schedule.enabled) FocusColors.Indigo else FocusColors.TextMuted,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = schedule.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = FocusColors.TextPrimary,
-                                            fontWeight = FontWeight.SemiBold,
+                            Text(
+                                text = "Scheduled Focus Profiles",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "Auto-engage Strict Lock during focus or sleep windows",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StatusPill(
+                                text = when {
+                                    uiState.activeScheduleName != null -> "LIVE"
+                                    enabledScheduleCount > 0 -> "$enabledScheduleCount active"
+                                    else -> "Off"
+                                },
+                                accentColor = when {
+                                    uiState.activeScheduleName != null -> FocusColors.Emerald
+                                    enabledScheduleCount > 0 -> FocusColors.Indigo
+                                    else -> FocusColors.TextMuted
+                                },
+                            )
+                            Icon(
+                                imageVector = if (schedulesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (schedulesExpanded) "Collapse schedules" else "Expand schedules",
+                                tint = FocusColors.TextSecondary,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = schedulesExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (schedule in uiState.settings.schedules) {
+                                val isNowActive = uiState.activeScheduleName == schedule.name
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(FocusColors.SurfaceElevated)
+                                        .border(
+                                            1.dp,
+                                            if (isNowActive) FocusColors.Emerald.copy(alpha = 0.55f) else FocusColors.HairlineBorder,
+                                            RoundedCornerShape(12.dp),
                                         )
-                                        if (isNowActive) {
-                                            StatusPill(text = "LIVE", accentColor = FocusColors.Emerald)
+                                        .clickable {
+                                            if (!isEffectivelyLocked) {
+                                                editingSchedule = schedule
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Schedule,
+                                            contentDescription = null,
+                                            tint = if (isNowActive) FocusColors.Emerald else if (schedule.enabled) FocusColors.Indigo else FocusColors.TextMuted,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = schedule.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = FocusColors.TextPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                                if (isNowActive) {
+                                                    StatusPill(text = "LIVE", accentColor = FocusColors.Emerald)
+                                                }
+                                            }
+                                            Text(
+                                                text = "${FocusScheduleEvaluator.formatWindow(schedule)} • ${FocusScheduleEvaluator.formatDays(schedule.daysOfWeek)}" +
+                                                    if (!isEffectivelyLocked) " (tap to edit)" else "",
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
+                                                color = FocusColors.TextSecondary,
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = "${FocusScheduleEvaluator.formatWindow(schedule)} • ${FocusScheduleEvaluator.formatDays(schedule.daysOfWeek)}" +
-                                            if (!isEffectivelyLocked) " (tap to edit)" else "",
-                                        style = MaterialTheme.typography.labelSmall.merge(TabularNumStyle),
-                                        color = FocusColors.TextSecondary,
+
+                                    Switch(
+                                        checked = schedule.enabled,
+                                        onCheckedChange = { targetEnabled ->
+                                            if (targetEnabled && !uiState.settings.hasCredentialsConfigured) {
+                                                onOpenFullScreenCredentialsSetup()
+                                            } else {
+                                                val requiresGauntlet = !targetEnabled && isEffectivelyLocked
+                                                onToggleSchedule(schedule, targetEnabled, requiresGauntlet)
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = FocusColors.Emerald,
+                                            uncheckedThumbColor = FocusColors.TextSecondary,
+                                            uncheckedTrackColor = FocusColors.HairlineBorder,
+                                        ),
                                     )
                                 }
                             }
-
-                            Switch(
-                                checked = schedule.enabled,
-                                onCheckedChange = { targetEnabled ->
-                                    if (targetEnabled && !uiState.settings.hasCredentialsConfigured) {
-                                        onOpenFullScreenCredentialsSetup()
-                                    } else {
-                                        val requiresGauntlet = !targetEnabled && isEffectivelyLocked
-                                        onToggleSchedule(schedule, targetEnabled, requiresGauntlet)
-                                    }
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = FocusColors.Emerald,
-                                    uncheckedThumbColor = FocusColors.TextSecondary,
-                                    uncheckedTrackColor = FocusColors.HairlineBorder,
-                                ),
-                            )
                         }
                     }
                 }
@@ -786,121 +915,162 @@ fun ShieldScreen(
             }
         }
 
-        // System Permissions Checklist
+        // System Permissions, Extra Website Blocker & Backup DNS (Collapsible Tray)
         item {
-            SectionHeader(
-                title = "System permissions",
-                subtitle = "Sentinel works completely offline with zero data sent anywhere. Grant all 3 core permissions for full protection.",
-            )
-        }
-
-        item {
-            PermissionChecklistCard(
-                icon = Icons.Default.QueryStats,
-                title = "Usage Access",
-                subtitle = "Tracks daily app usage timers accurately",
-                isGranted = uiState.permissions.usageAccessGranted,
-                grantedLabel = "Granted",
-                missingLabel = "Required",
-                onClick = onOpenUsageAccessSettings,
-            )
-        }
-
-        item {
-            PermissionChecklistCard(
-                icon = Icons.Default.AccessibilityNew,
-                title = "Accessibility Service",
-                subtitle = "Blocks apps, websites in browsers, Play Store & Settings tampering",
-                isGranted = uiState.permissions.accessibilityGranted,
-                grantedLabel = "Active",
-                missingLabel = "Required",
-                onClick = onOpenAccessibilitySettings,
-            )
-        }
-
-        item {
-            PermissionChecklistCard(
-                icon = Icons.Default.AdminPanelSettings,
-                title = if (uiState.permissions.isDeviceOwner) {
-                    "Device Owner mode"
-                } else {
-                    "Device Admin"
-                },
-                subtitle = if (uiState.permissions.isDeviceOwner) {
-                    "Locks uninstall at the system level while Strict Lock is on"
-                } else {
-                    "Makes Sentinel harder to uninstall on impulse and alerts you if it gets turned off"
-                },
-                isGranted = uiState.permissions.deviceAdminGranted || uiState.permissions.isDeviceOwner,
-                grantedLabel = if (uiState.permissions.isDeviceOwner) "Owner" else "Active",
-                missingLabel = "Required",
-                onClick = onOpenDeviceAdminSettings,
-            )
-        }
-
-        item {
-            PermissionChecklistCard(
-                icon = Icons.Default.VpnLock,
-                title = "Extra website blocker (optional)",
-                subtitle = "Blocks websites in other browsers and apps on your phone. Leave it off if you use ProtonVPN or another VPN.",
-                isGranted = uiState.permissions.vpnRunning,
-                grantedLabel = "Active",
-                missingLabel = "Optional",
-                missingAccentColor = FocusColors.TextSecondary,
-                onClick = { onToggleVpn(!uiState.permissions.vpnRunning) },
-            )
-        }
-
-        item {
+            val coreGrantedCount = listOf(
+                uiState.permissions.usageAccessGranted,
+                uiState.permissions.accessibilityGranted,
+                uiState.permissions.deviceAdminGranted || uiState.permissions.isDeviceOwner,
+            ).count { it }
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
+                borderColor = if (allCorePermissionsGranted) FocusColors.HairlineBorder else FocusColors.Amber.copy(alpha = 0.55f),
                 contentPadding = PaddingValues(14.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .fillMaxWidth()
+                            .clickable { permissionsExpanded = !permissionsExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Dns,
-                                contentDescription = null,
-                                tint = if (uiState.settings.allowPublicDnsFallback) FocusColors.Amber else FocusColors.Indigo,
-                                modifier = Modifier.size(18.dp),
-                            )
                             Text(
-                                text = "Backup DNS (optional)",
+                                text = "System Permissions & Network",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = FocusColors.TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
+                            Text(
+                                text = "Core permissions, extra website blocker & backup DNS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
                         }
-                        Text(
-                            text = "Off by default so Sentinel only uses your Wi-Fi or mobile carrier's DNS. Turn this on only if websites stop loading while the extra website blocker is on. When enabled, Sentinel can use Cloudflare or Google DNS as a backup.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            StatusPill(
+                                text = if (allCorePermissionsGranted) "3/3 Ready" else "$coreGrantedCount/3 Setup",
+                                accentColor = if (allCorePermissionsGranted) FocusColors.Emerald else FocusColors.Amber,
+                            )
+                            Icon(
+                                imageVector = if (permissionsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (permissionsExpanded) "Collapse permissions" else "Expand permissions",
+                                tint = FocusColors.TextSecondary,
+                            )
+                        }
                     }
-                    Switch(
-                        checked = uiState.settings.allowPublicDnsFallback,
-                        onCheckedChange = onTogglePublicDnsFallback,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = FocusColors.Amber,
-                            uncheckedThumbColor = FocusColors.TextSecondary,
-                            uncheckedTrackColor = FocusColors.HairlineBorder,
-                        ),
-                        modifier = Modifier.testTag("public_dns_fallback_switch"),
-                    )
+
+                    AnimatedVisibility(visible = permissionsExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PermissionChecklistCard(
+                                icon = Icons.Default.QueryStats,
+                                title = "Usage Access",
+                                subtitle = "Tracks daily app usage timers accurately",
+                                isGranted = uiState.permissions.usageAccessGranted,
+                                grantedLabel = "Granted",
+                                missingLabel = "Required",
+                                onClick = onOpenUsageAccessSettings,
+                            )
+
+                            PermissionChecklistCard(
+                                icon = Icons.Default.AccessibilityNew,
+                                title = "Accessibility Service",
+                                subtitle = "Blocks apps, websites in browsers, Play Store & Settings tampering",
+                                isGranted = uiState.permissions.accessibilityGranted,
+                                grantedLabel = "Active",
+                                missingLabel = "Required",
+                                onClick = onOpenAccessibilitySettings,
+                            )
+
+                            PermissionChecklistCard(
+                                icon = Icons.Default.AdminPanelSettings,
+                                title = if (uiState.permissions.isDeviceOwner) {
+                                    "Device Owner mode"
+                                } else {
+                                    "Device Admin"
+                                },
+                                subtitle = if (uiState.permissions.isDeviceOwner) {
+                                    "Locks uninstall at the system level while Strict Lock is on"
+                                } else {
+                                    "Makes Sentinel harder to uninstall on impulse and alerts you if it gets turned off"
+                                },
+                                isGranted = uiState.permissions.deviceAdminGranted || uiState.permissions.isDeviceOwner,
+                                grantedLabel = if (uiState.permissions.isDeviceOwner) "Owner" else "Active",
+                                missingLabel = "Required",
+                                onClick = onOpenDeviceAdminSettings,
+                            )
+
+                            PermissionChecklistCard(
+                                icon = Icons.Default.VpnLock,
+                                title = "Extra website blocker (optional)",
+                                subtitle = "Blocks websites in other browsers and apps on your phone. Leave it off if you use ProtonVPN or another VPN.",
+                                isGranted = uiState.permissions.vpnRunning,
+                                grantedLabel = "Active",
+                                missingLabel = "Optional",
+                                missingAccentColor = FocusColors.TextSecondary,
+                                onClick = { onToggleVpn(!uiState.permissions.vpnRunning) },
+                            )
+
+                            ShadcnCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(14.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Dns,
+                                                contentDescription = null,
+                                                tint = if (uiState.settings.allowPublicDnsFallback) FocusColors.Amber else FocusColors.Indigo,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = "Backup DNS (optional)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = FocusColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                        Text(
+                                            text = "Off by default so Sentinel only uses your Wi-Fi or mobile carrier's DNS. Turn this on only if websites stop loading while the extra website blocker is on.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FocusColors.TextSecondary,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.settings.allowPublicDnsFallback,
+                                        onCheckedChange = onTogglePublicDnsFallback,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = FocusColors.Amber,
+                                            uncheckedThumbColor = FocusColors.TextSecondary,
+                                            uncheckedTrackColor = FocusColors.HairlineBorder,
+                                        ),
+                                        modifier = Modifier.testTag("public_dns_fallback_switch"),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

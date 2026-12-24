@@ -362,6 +362,10 @@ class SecurityAndPersistenceHardeningTest {
         override fun observeRecentLogs(limit: Int): Flow<List<BlockLogEntity>> =
             MutableStateFlow(logs.filter { it.target.isNotEmpty() }.take(limit))
         override fun observeBlockCountSince(sinceEpochMs: Long): Flow<Int> = MutableStateFlow(logs.size)
+        override fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+            MutableStateFlow(logs.count { it.source == "DNS_VPN" || it.source == "ACCESSIBILITY_BROWSER" })
+        override fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+            MutableStateFlow(logs.count { it.source == "APP_TIMER" || it.source == "ACCESSIBILITY_PLAY_STORE" })
         override fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int): Flow<List<ResistedTargetRow>> =
             MutableStateFlow(emptyList())
 

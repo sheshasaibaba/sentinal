@@ -75,6 +75,8 @@ fun AppsScreen(
     onSearchQueryChange: (String) -> Unit,
     onSaveLimit: (packageName: String, appName: String, newLimitMinutes: Int, requiresGauntlet: Boolean) -> Unit,
     onDeleteLimit: (packageName: String, requiresGauntlet: Boolean) -> Unit,
+    onEnableRewire: (packageName: String, appName: String) -> Unit = { _, _ -> },
+    onDisableRewire: (packageName: String, appName: String, requiresGauntlet: Boolean) -> Unit = { _, _, _ -> },
     loadAppIcon: suspend (String) -> ImageBitmap? = { null },
     modifier: Modifier = Modifier,
 ) {
@@ -101,7 +103,7 @@ fun AppsScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Set daily allowances or instant-block installed apps",
+                    text = "Tap any app for daily limits or 4-phase Rewire Mode",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -202,6 +204,18 @@ fun AppsScreen(
                     val requiresGauntlet = uiState.isStrictLockEnabled && current.limit != null
                     selectedItem = null
                     onDeleteLimit(current.app.packageName, requiresGauntlet)
+                },
+                onToggleRewire = { enable ->
+                    selectedItem = null
+                    if (enable) {
+                        onEnableRewire(current.app.packageName, current.app.appName)
+                    } else {
+                        onDisableRewire(
+                            current.app.packageName,
+                            current.app.appName,
+                            uiState.isStrictLockEnabled,
+                        )
+                    }
                 },
             )
         }
@@ -331,6 +345,12 @@ private fun AppTimerRow(
             }
 
             when {
+                item.rewireSchedule != null -> {
+                    StatusPill(
+                        text = "Rewire P${item.rewireSchedule.phase.level}",
+                        accentColor = FocusColors.Indigo,
+                    )
+                }
                 limit == null -> {
                     StatusPill(text = "Unlimited", accentColor = FocusColors.TextMuted)
                 }
@@ -367,6 +387,7 @@ private fun AppTimerBottomSheetContent(
     isStrictLockEnabled: Boolean,
     onSave: (Int) -> Unit,
     onDelete: () -> Unit,
+    onToggleRewire: (Boolean) -> Unit,
 ) {
     val existing = item.limit
     val presets = listOf(
@@ -506,6 +527,28 @@ private fun AppTimerBottomSheetContent(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+        }
+
+        val isRewireActive = item.rewireSchedule != null
+        OutlinedButton(
+            onClick = { onToggleRewire(!isRewireActive) },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.65f)),
+        ) {
+            Text(
+                text = if (isRewireActive) {
+                    if (isStrictLockEnabled) {
+                        "Disable Rewire Mode (Requires Gauntlet)"
+                    } else {
+                        "Disable Rewire Mode (Phase ${item.rewireSchedule.phase.level})"
+                    }
+                } else {
+                    "Switch to Rewire Mode (4-Phase Unwind)"
+                },
+                color = FocusColors.Indigo,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
 
         if (existing != null) {

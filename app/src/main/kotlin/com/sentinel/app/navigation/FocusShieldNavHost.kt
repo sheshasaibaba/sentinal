@@ -106,6 +106,19 @@ private sealed interface PendingGuardedAction {
         override val description: String = "Remove daily app timer"
     }
 
+    data class DisableRewireMode(
+        val packageName: String,
+        val appName: String,
+    ) : PendingGuardedAction {
+        override val description: String = "Disable Rewire Mode for $appName"
+    }
+
+    data class DisableRewireDomain(
+        val domain: String,
+    ) : PendingGuardedAction {
+        override val description: String = "Disable Rewire Mode for $domain"
+    }
+
     data class DeleteBlockedTarget(
         val id: Long,
         val label: String,
@@ -154,6 +167,7 @@ fun FocusShieldNavHost(
     val appsFactory = remember(container) {
         AppsViewModel.Factory(
             blocklistRepository = container.blocklistRepository,
+            rewireRepository = container.rewireRepository,
             settingsRepository = container.settingsRepository,
             installedAppsProvider = container.installedAppsProvider,
         )
@@ -162,6 +176,7 @@ fun FocusShieldNavHost(
         BlocksViewModel.Factory(
             appContext = container.appContext,
             blocklistRepository = container.blocklistRepository,
+            rewireRepository = container.rewireRepository,
             settingsRepository = container.settingsRepository,
         )
     }
@@ -313,6 +328,12 @@ fun FocusShieldNavHost(
                             is PendingGuardedAction.DeleteAppTimer -> {
                                 appsViewModel.removeAppLimit(activeGuardedAction.packageName)
                             }
+                            is PendingGuardedAction.DisableRewireMode -> {
+                                appsViewModel.disableRewireMode(activeGuardedAction.packageName)
+                            }
+                            is PendingGuardedAction.DisableRewireDomain -> {
+                                blocksViewModel.disableRewireForDomain(activeGuardedAction.domain)
+                            }
                             is PendingGuardedAction.DeleteBlockedTarget -> {
                                 blocksViewModel.deleteTarget(activeGuardedAction.id)
                             }
@@ -375,6 +396,16 @@ fun FocusShieldNavHost(
                                             appsViewModel.removeAppLimit(pkg)
                                         }
                                     },
+                                    onEnableRewire = { pkg, name ->
+                                        appsViewModel.enableRewireMode(pkg, name)
+                                    },
+                                    onDisableRewire = { pkg, name, requiresGauntlet ->
+                                        if (requiresGauntlet) {
+                                            pendingAction = PendingGuardedAction.DisableRewireMode(pkg, name)
+                                        } else {
+                                            appsViewModel.disableRewireMode(pkg)
+                                        }
+                                    },
                                     loadAppIcon = appsViewModel::loadAppIcon,
                                 )
 
@@ -416,6 +447,15 @@ fun FocusShieldNavHost(
                                             blocksViewModel.setAdultContentBlockEnabled(enable)
                                         }
                                     },
+                                    onToggleRewireDomain = { domain, enable, requiresGauntlet ->
+                                        if (!enable && requiresGauntlet) {
+                                            pendingAction = PendingGuardedAction.DisableRewireDomain(domain)
+                                        } else if (enable) {
+                                            blocksViewModel.enableRewireForDomain(domain)
+                                        } else {
+                                            blocksViewModel.disableRewireForDomain(domain)
+                                        }
+                                    },
                                 )
 
                                 FocusTab.SHIELD -> ShieldScreen(
@@ -455,6 +495,7 @@ fun FocusShieldNavHost(
                                         showFullScreenCredentialsSetup = true
                                     },
                                     onClearRecentBlocks = shieldViewModel::clearRecentBlockDetails,
+                                    onOpenRewireApps = { activeTab = FocusTab.APPS },
                                 )
                             }
                         }

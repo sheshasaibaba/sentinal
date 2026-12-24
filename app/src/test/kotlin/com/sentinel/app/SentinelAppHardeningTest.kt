@@ -9,7 +9,9 @@ import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.model.FocusShieldSettings
 import com.sentinel.app.core.data.model.ResistedTargetStat
 import com.sentinel.app.core.data.repository.BlocklistRepository
+import com.sentinel.app.core.data.repository.RewireRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
+import io.mockk.every
 import com.sentinel.app.ui.apps.AppsViewModel
 import com.sentinel.app.ui.gauntlet.isSingleCharManualEdit
 import com.sentinel.app.ui.shield.ShieldViewModel
@@ -68,9 +70,13 @@ class SentinelAppHardeningTest {
     fun `ShieldViewModel persists Gauntlet failures and triggers lockout after 5 attempts`() = runTest {
         val settingsRepo = FakeSettingsRepository()
         val blocklistRepo = FakeBlocklistRepository()
+        val rewireRepo = mockk<RewireRepository>(relaxed = true) {
+            every { enabledSchedules } returns MutableStateFlow(emptyList())
+        }
         val vm = ShieldViewModel(
             settingsRepository = settingsRepo,
             blocklistRepository = blocklistRepo,
+            rewireRepository = rewireRepo,
             vpnRunningFlow = MutableStateFlow(false),
             accessibilityRunningFlow = MutableStateFlow(true),
         )
@@ -111,7 +117,10 @@ class SentinelAppHardeningTest {
             InstalledAppInfo("com.instagram.android", "Instagram", null),
         )
 
-        val vm = AppsViewModel(blocklistRepo, settingsRepo, appsProvider)
+        val rewireRepo = mockk<RewireRepository>(relaxed = true) {
+            every { enabledSchedules } returns MutableStateFlow(emptyList())
+        }
+        val vm = AppsViewModel(blocklistRepo, rewireRepo, settingsRepo, appsProvider)
         advanceUntilIdle()
 
         val allApps = vm.uiState.first { !it.isLoading }

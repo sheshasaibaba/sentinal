@@ -223,6 +223,8 @@ interface BlocklistRepository {
     fun observeEnabledKeywords(): Flow<Set<String>>
     fun observeRecentLogs(limit: Int = 50): Flow<List<BlockLogEntry>>
     fun observeTodayBlockCount(startOfDayEpochMs: Long): Flow<Int>
+    fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
+    fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
     fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int = 4): Flow<List<ResistedTargetStat>>
 
     suspend fun seedDefaultsIfEmpty()
@@ -340,6 +342,12 @@ class RoomBlocklistRepository(
 
     override fun observeTodayBlockCount(startOfDayEpochMs: Long): Flow<Int> =
         dao.observeBlockCountSince(startOfDayEpochMs)
+
+    override fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+        dao.observeWebsiteBlockCountSince(sinceEpochMs)
+
+    override fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+        dao.observeAppBlockCountSince(sinceEpochMs)
 
     override fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int): Flow<List<ResistedTargetStat>> =
         dao.observeMostResistedTargets(sinceEpochMs, limit).map { rows ->

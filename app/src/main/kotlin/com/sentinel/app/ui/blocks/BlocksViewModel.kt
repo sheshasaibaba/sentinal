@@ -10,7 +10,10 @@ import com.sentinel.app.core.blocker.accessibility.InstalledBrowserDetector
 import com.sentinel.app.core.data.model.BlockedTarget
 import com.sentinel.app.core.data.model.BlockedTargetType
 import com.sentinel.app.core.data.repository.BlocklistRepository
+import com.sentinel.app.core.data.repository.DefaultBlockRules
+import com.sentinel.app.core.data.repository.RewireRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
+import com.sentinel.app.core.data.rewire.RewireSchedule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,12 +31,14 @@ data class BlocksUiState(
     val blockUnsupportedBrowsers: Boolean = false,
     val isAdultContentBlockEnabled: Boolean = true,
     val isStrictLockEnabled: Boolean = false,
+    val rewireDomainPhases: Map<String, Int> = emptyMap(),
     val feedbackMessage: String? = null,
 )
 
 class BlocksViewModel(
     private val appContext: Context,
     private val blocklistRepository: BlocklistRepository,
+    private val rewireRepository: RewireRepository,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
@@ -49,8 +54,26 @@ class BlocksViewModel(
         blocklistRepository.observeBlockedTargets(BlockedTargetType.WEBSITE),
         settingsRepository.settings,
         detectedBrowsersFlow,
+        rewireRepository.enabledSchedules,
         feedbackFlow,
-    ) { apps, sites, settings, browsers, feedback ->
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val apps = values[0] as List<BlockedTarget>
+        @Suppress("UNCHECKED_CAST")
+        val sites = values[1] as List<BlockedTarget>
+        val settings = values[2] as com.sentinel.app.core.data.model.FocusShieldSettings
+        @Suppress("UNCHECKED_CAST")
+        val browsers = values[3] as List<DetectedBrowserInfo>
+        @Suppress("UNCHECKED_CAST")
+        val rewireSchedules = values[4] as List<RewireSchedule>
+        val feedback = values[5] as String?
+        val domainPhases = buildMap {
+            for (s in rewireSchedules) {
+                for (d in s.domains) {
+                    put(d.trim().lowercase(), s.phase.level)
+                }
+            }
+        }
         BlocksUiState(
             uninstalledApps = apps,
             websites = sites,
@@ -59,6 +82,7 @@ class BlocksViewModel(
             blockUnsupportedBrowsers = settings.blockUnsupportedBrowsers,
             isAdultContentBlockEnabled = settings.isAdultContentBlockEnabled,
             isStrictLockEnabled = settings.isEffectiveStrictLockActive(),
+            rewireDomainPhases = domainPhases,
             feedbackMessage = feedback,
         )
     }.stateIn(
@@ -76,6 +100,11 @@ class BlocksViewModel(
     fun addUninstalledApp(name: String) {
         viewModelScope.launch {
             val ok = blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)
+            if (ok) {
+                DefaultBlockRules.deriveDomainsForAppName(name).firstOrNull()?.let { primaryDomain ->
+                    blocklistRepository.addBlockedTarget(primaryDomain, BlockedTargetType.WEBSITE)
+                }
+            }
             feedbackFlow.value = if (ok) {
                 "Blocked \"$name\" across app launch, Play Store & web."
             } else {
@@ -89,6 +118,9 @@ class BlocksViewModel(
             var addedCount = 0
             for (name in names) {
                 if (blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)) {
+                    DefaultBlockRules.deriveDomainsForAppName(name).firstOrNull()?.let { primaryDomain ->
+                        blocklistRepository.addBlockedTarget(primaryDomain, BlockedTargetType.WEBSITE)
+                    }
                     addedCount++
                 }
             }
@@ -152,6 +184,20 @@ class BlocksViewModel(
         }
     }
 
+    fun enableRewireForDomain(domain: String) {
+        viewModelScope.launch {
+            rewireRepository.enableForDomain(domain)
+            feedbackFlow.value = "Rewire Mode (Phase 1) enabled for \"$domain\"."
+        }
+    }
+
+    fun disableRewireForDomain(domain: String) {
+        viewModelScope.launch {
+            rewireRepository.disableTarget(RewireRepository.domainTargetId(domain))
+            feedbackFlow.value = "Switched \"$domain\" back to Hard Block."
+        }
+    }
+
     fun clearFeedback() {
         feedbackFlow.value = null
     }
@@ -159,11 +205,12 @@ class BlocksViewModel(
     class Factory(
         private val appContext: Context,
         private val blocklistRepository: BlocklistRepository,
+        private val rewireRepository: RewireRepository,
         private val settingsRepository: SettingsRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return BlocksViewModel(appContext, blocklistRepository, settingsRepository) as T
+            return BlocksViewModel(appContext, blocklistRepository, rewireRepository, settingsRepository) as T
         }
     }
 }
