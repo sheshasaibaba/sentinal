@@ -10,8 +10,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
@@ -24,8 +27,14 @@ import com.sentinel.app.core.blocker.dns.DnsResponseCache
 import com.sentinel.app.core.blocker.dns.DnsTuning
 import com.sentinel.app.core.blocker.dns.DnsUpstreamForwarder
 import com.sentinel.app.core.blocker.dns.ParsedDnsPacket
+import com.sentinel.app.core.blocker.domain.BinaryDomainHashIndex
+import com.sentinel.app.core.blocker.domain.CompiledDomainRules
 import com.sentinel.app.core.blocker.domain.DomainMatcher
+import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import com.sentinel.app.core.data.model.BlockSource
+import com.sentinel.app.core.data.rewire.PolicyEvaluator
+import com.sentinel.app.core.data.rewire.RewireState
+import java.time.LocalTime
 import com.sentinel.app.core.data.repository.DefaultBlockRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,25 +43,40 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Hardened on-device split-DNS VpnService:
- * - Routes ONLY virtual DNS (10.0.0.2/32) through TUN (MTU 1500).
- * - Immediately rejects TCP segments to 10.0.0.2 (port 853 DoT, port 53) with RFC 9293 TCP RST.
+ * - Routes ONLY virtual DNS (198.18.0.2/32) through TUN (MTU 1500).
+ * - Upstream truncated UDP (TC=1) responses are retried over upstream TCP-53 when the full
+ *   response fits within the client's UDP delivery limit (<= 1472B).
+ * - Known architectural limitation: no userspace TCP stack is bundled on TUN, so client-initiated
+ *   TCP segments to 198.18.0.2 (port 853 DoT, port 53) receive an immediate RFC 9293 TCP RST.
+ *   Responses exceeding client UDP/EDNS MTU (> 1472B) cannot be delivered over TUN TCP-53.
  * - Uses UnderlyingNetworkTracker (registerNetworkCallback + setUnderlyingNetworks), zero cm.allNetworks.
- * - Bounded Semaphore concurrency, network-bound protected sockets, EDNS 1232B clamp,
- *   TTL-respecting generation-safe DnsResponseCache, and SERVFAIL on every failure path.
+ * - Pre-compiled O(labels) DomainMatcher, bounded Semaphore + in-flight cap, network-bound protected
+ *   sockets, EDNS 1232B clamp, TTL-respecting generation-safe DnsResponseCache, and SERVFAIL on failure.
  */
 class FocusVpnService : VpnService() {
 
     private var serviceScope: CoroutineScope = newScope()
-    private val blockedDomainsRef = AtomicReference<HashSet<String>>(HashSet(DefaultBlockRules.domains))
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val compiledRulesRef = AtomicReference<CompiledDomainRules>(
+        CompiledDomainRules.EMPTY,
+    )
+    private val allowPublicDnsFallbackRef = AtomicBoolean(
+        BlockerRuntimeBridge.latestSettings.get()?.allowPublicDnsFallback == true,
+    )
+    private val pendingForwards = AtomicInteger(0)
     private val tuning = DnsTuning()
     private val diagnostics = VpnDiagnostics()
     private val dnsCache = DnsResponseCache(
@@ -103,12 +127,28 @@ class FocusVpnService : VpnService() {
     }
 
     private fun observeBlocklist() {
-        rulesObserverJob?.cancel()
+        if (rulesObserverJob?.isActive == true) return
         val repo = BlockerRuntimeBridge.blocklistRepository ?: return
+        val settingsFlow = BlockerRuntimeBridge.settingsRepository?.settings
+            ?: flowOf(com.sentinel.app.core.data.model.FocusShieldSettings(isStrictLockEnabled = true))
         rulesObserverJob = serviceScope.launch {
-            repo.observeEnabledDomainPatterns().collectLatest { patterns ->
-                blockedDomainsRef.set(HashSet(patterns))
-                // Clear cache & bump generation so newly blocked domains cannot be served from cache
+            val adultHashIndex = BinaryDomainHashIndex.loadFromAssets(applicationContext)
+            combine(
+                repo.observeEnabledDomainPatterns(),
+                settingsFlow,
+            ) { patterns, settings ->
+                allowPublicDnsFallbackRef.set(settings.allowPublicDnsFallback)
+                when {
+                    !settings.isEffectiveStrictLockActive() -> CompiledDomainRules.EMPTY
+                    settings.isAdultContentBlockEnabled && adultHashIndex != null ->
+                        DomainMatcher.compile(patterns, adultIndex = adultHashIndex)
+                    settings.isAdultContentBlockEnabled ->
+                        DomainMatcher.compile(patterns + DefaultBlockRules.adultDomains)
+                    else -> DomainMatcher.compile(patterns)
+                }
+            }.collectLatest { compiled ->
+                compiledRulesRef.set(compiled)
+                // Clear cache & bump generation so rule/shield changes take effect immediately
                 dnsCache.invalidateAll()
             }
         }
@@ -116,6 +156,14 @@ class FocusVpnService : VpnService() {
 
     private fun startVpnTunnel() {
         if (vpnInterface != null) return
+
+        val cm = getSystemService(ConnectivityManager::class.java)
+        // Capture the active physical network BEFORE builder.establish() so we can seed
+        // UnderlyingNetworkTracker immediately (after establish(), cm.activeNetwork is the VPN).
+        val preVpnPhysicalNetwork = runCatching { cm.activeNetwork }.getOrNull()?.takeIf { net ->
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull()
+            caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
 
         val builder = Builder()
             .setSession("Sentinel Local DNS")
@@ -137,9 +185,9 @@ class FocusVpnService : VpnService() {
         }
         vpnInterface = tun
         BlockerRuntimeBridge.setVpnRunning(true)
+        WatchdogNotifier.cancelVpnResumeAlert(applicationContext)
 
         val debuggable = isAppDebuggable()
-        val cm = getSystemService(ConnectivityManager::class.java)
         val tracker = AndroidUnderlyingNetworkTracker(
             connectivityManager = cm,
             applyUnderlyingNetworks = { nets -> setUnderlyingNetworks(nets) },
@@ -149,7 +197,7 @@ class FocusVpnService : VpnService() {
             onCacheInvalidate = { dnsCache.invalidateAll() },
         )
         networkTracker = tracker
-        tracker.start()
+        tracker.start(initialPhysicalNetwork = preVpnPhysicalNetwork)
 
         val transport = AndroidSocketDnsTransport(
             protectDatagramSocket = { socket -> protect(socket) },
@@ -160,6 +208,7 @@ class FocusVpnService : VpnService() {
             snapshotProvider = tracker::currentSnapshot,
             diagnostics = diagnostics,
             tuning = tuning,
+            allowPublicFallback = { allowPublicDnsFallbackRef.get() },
         )
 
         if (debuggable) {
@@ -174,7 +223,10 @@ class FocusVpnService : VpnService() {
 
         packetLoopJob = serviceScope.launch {
             runPacketLoop(tun, forwarder)
-            if (isActive) stopVpn()
+            if (isActive) {
+                // Serialize teardown on main thread so it never races onStartCommand/onRevoke/onDestroy.
+                mainHandler.post { stopVpn() }
+            }
         }
     }
 
@@ -197,44 +249,49 @@ class FocusVpnService : VpnService() {
             }
         }
 
-        while (serviceScope.isActive) {
-            val bytesRead = runCatching { inputStream.read(readBuffer) }.getOrElse { -1 }
-            if (bytesRead <= 0) break
+        try {
+            while (serviceScope.isActive) {
+                val bytesRead = runCatching { inputStream.read(readBuffer) }.getOrElse { -1 }
+                if (bytesRead <= 0) break
 
-            val query = DnsPacketParser.parseIpv4UdpDnsQuery(readBuffer, bytesRead)
-            if (query != null) {
-                diagnostics.udp53Queries.incrementAndGet()
-                handleUdpDnsQuery(readBuffer, bytesRead, query, forwarder, ::writeToTun)
-                continue
-            }
-
-            // Handle any IPv4 TCP segment addressed to 10.0.0.2 with immediate RFC 9293 RST
-            val tcp = DnsPacketParser.parseIpv4Tcp(readBuffer, bytesRead)
-            if (tcp != null && tcp.destIp.contentEquals(VIRTUAL_DNS_IP_BYTES)) {
-                if (tcp.isSyn && !tcp.isAck) {
-                    when (tcp.destPort) {
-                        DnsPacketParser.DOT_PORT -> diagnostics.tcp853SynCount.incrementAndGet()
-                        DnsPacketParser.DNS_PORT -> diagnostics.tcp53SynCount.incrementAndGet()
-                    }
+                val query = DnsPacketParser.parseIpv4UdpDnsQuery(readBuffer, bytesRead)
+                if (query != null) {
+                    diagnostics.udp53Queries.incrementAndGet()
+                    handleUdpDnsQuery(readBuffer, bytesRead, query, forwarder, ::writeToTun)
+                    continue
                 }
-                diagnostics.recordNonUdp53(DnsPacketParser.PROTOCOL_TCP, tcp.destPort)
-                val rst = DnsPacketParser.buildTcpRstResponse(tcp)
-                if (rst != null) {
-                    writeToTun(rst)
-                    when (tcp.destPort) {
-                        DnsPacketParser.DOT_PORT -> diagnostics.tcp853RstSent.incrementAndGet()
-                        DnsPacketParser.DNS_PORT -> diagnostics.tcp53RstSent.incrementAndGet()
-                        else -> diagnostics.otherTcpRstSent.incrementAndGet()
-                    }
-                }
-                continue
-            }
 
-            // Count and drop all other non-UDP-53 packets (ICMP, other UDP ports, etc.)
-            DnsPacketParser.parseIpv4ProtoAndDestPort(readBuffer, bytesRead)?.let { (proto, dport) ->
-                diagnostics.recordNonUdp53(proto, dport)
+                // Handle any IPv4 TCP segment addressed to 198.18.0.2 with immediate RFC 9293 RST
+                val tcp = DnsPacketParser.parseIpv4Tcp(readBuffer, bytesRead)
+                if (tcp != null && tcp.destIp.contentEquals(VIRTUAL_DNS_IP_BYTES)) {
+                    if (tcp.isSyn && !tcp.isAck) {
+                        when (tcp.destPort) {
+                            DnsPacketParser.DOT_PORT -> diagnostics.tcp853SynCount.incrementAndGet()
+                            DnsPacketParser.DNS_PORT -> diagnostics.tcp53SynCount.incrementAndGet()
+                        }
+                    }
+                    diagnostics.recordNonUdp53(DnsPacketParser.PROTOCOL_TCP, tcp.destPort)
+                    val rst = DnsPacketParser.buildTcpRstResponse(tcp)
+                    if (rst != null) {
+                        writeToTun(rst)
+                        when (tcp.destPort) {
+                            DnsPacketParser.DOT_PORT -> diagnostics.tcp853RstSent.incrementAndGet()
+                            DnsPacketParser.DNS_PORT -> diagnostics.tcp53RstSent.incrementAndGet()
+                            else -> diagnostics.otherTcpRstSent.incrementAndGet()
+                        }
+                    }
+                    continue
+                }
+
+                // Count and drop all other non-UDP-53 packets (ICMP, other UDP ports, etc.)
+                DnsPacketParser.parseIpv4ProtoAndDestPort(readBuffer, bytesRead)?.let { (proto, dport) ->
+                    diagnostics.recordNonUdp53(proto, dport)
+                }
+                diagnostics.otherDropped.incrementAndGet()
             }
-            diagnostics.otherDropped.incrementAndGet()
+        } finally {
+            runCatching { inputStream.close() }
+            runCatching { outputStream.close() }
         }
     }
 
@@ -245,9 +302,27 @@ class FocusVpnService : VpnService() {
         forwarder: DnsUpstreamForwarder<Network>,
         writeToTun: (ByteArray) -> Unit,
     ) {
-        // 1. Blocked-domain check ALWAYS runs BEFORE cache and BEFORE any upstream call
-        val blockedSet = blockedDomainsRef.get()
-        if (DomainMatcher.isBlocked(query.domain, blockedSet)) {
+        // 1. Rewire Mode domain policy check (runs before static sinkhole so WEB_ONLY_WINDOW / ALLOWED pass through)
+        val rewireSchedules = BlockerRuntimeBridge.latestRewireSchedules.get()
+        val rewireDecision = if (rewireSchedules.isNotEmpty()) {
+            val nowTime = LocalTime.now()
+            PolicyEvaluator.evaluateDomain(
+                domain = query.domain,
+                schedules = rewireSchedules,
+                nowEpochMs = System.currentTimeMillis(),
+                minuteOfDay = nowTime.hour * 60 + nowTime.minute,
+            )
+        } else {
+            null
+        }
+        val shouldSinkhole = when {
+            rewireDecision != null -> rewireDecision.state != RewireState.ALLOWED &&
+                rewireDecision.state != RewireState.WEB_ONLY_WINDOW
+            else -> DomainMatcher.isBlocked(query.domain, compiledRulesRef.get())
+        }
+
+        // 2. Blocked-domain check ALWAYS runs BEFORE cache and BEFORE any upstream call
+        if (shouldSinkhole) {
             diagnostics.blockedSinkholes.incrementAndGet()
             val sinkhole = DnsPacketParser.buildSinkholeResponse(readBuffer, query)
             writeToTun(sinkhole)
@@ -275,9 +350,9 @@ class FocusVpnService : VpnService() {
             null
         }
 
-        // 2. Cache lookup for eligible queries
+        // 2. Cache lookup for eligible queries (bounded by client's deliveryLimit to avoid TC=1 loops)
         if (cacheKey != null) {
-            val cached = dnsCache.get(cacheKey, query.transactionId)
+            val cached = dnsCache.get(cacheKey, query.transactionId, maxResponseSize = deliveryLimit)
             if (cached != null) {
                 diagnostics.cacheHits.incrementAndGet()
                 deliverOrTruncate(originalPacketCopy, query, cached, deliveryLimit, writeToTun)
@@ -286,7 +361,14 @@ class FocusVpnService : VpnService() {
             diagnostics.cacheMisses.incrementAndGet()
         }
 
-        // 3. Upstream forwarding (bounded concurrency + deadline + SERVFAIL on failure)
+        // 3. Upstream forwarding (bounded in-flight cap + semaphore + deadline + SERVFAIL on failure)
+        if (pendingForwards.incrementAndGet() > MAX_PENDING_FORWARDS) {
+            pendingForwards.decrementAndGet()
+            diagnostics.servFailSent.incrementAndGet()
+            writeToTun(DnsPacketParser.buildServFailResponse(originalPacketCopy, query))
+            return
+        }
+
         val cacheGeneration = dnsCache.currentGeneration()
         val upstreamQueryCopy = DnsPacketParser.clampEdnsUdpSizeCopy(
             dnsQuery = dnsQueryBytes,
@@ -295,20 +377,31 @@ class FocusVpnService : VpnService() {
         )
 
         serviceScope.launch {
-            val startMs = SystemClock.elapsedRealtime()
-            val upstreamResponse = forwarder.forward(query, upstreamQueryCopy, deliveryLimit)
-            diagnostics.recordForwardLatencyMs(SystemClock.elapsedRealtime() - startMs)
+            try {
+                val startMs = SystemClock.elapsedRealtime()
+                val upstreamResponse = forwarder.forward(query, upstreamQueryCopy, deliveryLimit)
+                diagnostics.recordForwardLatencyMs(SystemClock.elapsedRealtime() - startMs)
 
-            if (upstreamResponse == null) {
-                diagnostics.servFailSent.incrementAndGet()
-                writeToTun(DnsPacketParser.buildServFailResponse(originalPacketCopy, query))
-                return@launch
-            }
+                if (upstreamResponse == null) {
+                    diagnostics.servFailSent.incrementAndGet()
+                    writeToTun(DnsPacketParser.buildServFailResponse(originalPacketCopy, query))
+                    return@launch
+                }
 
-            if (cacheKey != null) {
-                dnsCache.put(cacheKey, upstreamResponse, cacheGeneration)
+                // Re-check blocklist before delivering in case a rule was added while in-flight.
+                if (DomainMatcher.isBlocked(query.domain, compiledRulesRef.get())) {
+                    diagnostics.blockedSinkholes.incrementAndGet()
+                    writeToTun(DnsPacketParser.buildSinkholeResponse(originalPacketCopy, query))
+                    return@launch
+                }
+
+                if (cacheKey != null && upstreamResponse.size <= deliveryLimit) {
+                    dnsCache.put(cacheKey, upstreamResponse, cacheGeneration)
+                }
+                deliverOrTruncate(originalPacketCopy, query, upstreamResponse, deliveryLimit, writeToTun)
+            } finally {
+                pendingForwards.decrementAndGet()
             }
-            deliverOrTruncate(originalPacketCopy, query, upstreamResponse, deliveryLimit, writeToTun)
         }
     }
 
@@ -380,8 +473,8 @@ class FocusVpnService : VpnService() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sentinel_notification)
-            .setContentTitle("Sentinel DNS Active")
-            .setContentText("Filtering blocked domains locally at native speed.")
+            .setContentTitle("Sentinel Website Blocker")
+            .setContentText("Blocking listed websites locally on your phone.")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pendingIntent)
@@ -408,6 +501,7 @@ class FocusVpnService : VpnService() {
         private const val DIAG_LOG_INTERVAL_MS = 10_000L
         private const val VPN_MTU = DnsPacketParser.MAX_TUN_MTU
         private const val DNS_READ_BUFFER_SIZE = 1500
+        private const val MAX_PENDING_FORWARDS = 64
         // RFC 2544 range avoids colliding with 10.0.0.0/24 home Wi-Fi routers (Rogers/Xfinity/Comcast)
         private const val VPN_ADDRESS = "198.18.0.1"
         private const val VIRTUAL_DNS_SERVER = "198.18.0.2"
@@ -419,8 +513,9 @@ class FocusVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            if (!BlockerRuntimeBridge.vpnRunning.value) return
             val intent = Intent(context, FocusVpnService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 }

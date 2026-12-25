@@ -65,7 +65,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,13 +97,13 @@ import kotlin.random.asKotlinRandom
 private const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
 private const val LOCKOUT_MS = 30_000L
 
-enum class EasyChallenge { STROOP_CONFLICT, SCHULTE_GRID, MEMORY_MATCH }
-enum class MediumChallenge { TACTILE_BLOCK_SLIDE, TRAFFIC_UNBLOCK, MINI_MINESWEEPER, MINI_SUDOKU }
-enum class HardChallenge { NEON_SYNTH_PAD, NEON_PULSE_LOCK, TILE_2048 }
+enum class EasyChallenge { TACTILE_BLOCK_SLIDE, MEMORY_MATCH, SCHULTE_GRID }
+enum class MediumChallenge { TRAFFIC_UNBLOCK, NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, MINI_SUDOKU }
+enum class HardChallenge { NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, TRAFFIC_UNBLOCK }
 
 /**
- * Guarantees strict Easy → Medium → Medium (distinct) → Hard escalation on every unlock run.
- * Impossible to roll an easy-easy-easy combo or see the same game twice in one session.
+ * Guarantees 4 distinct, pure-skill tactile/arcade/puzzle games per unlock run (zero word trivia,
+ * zero duplicate games in a single session, and no back-to-back repeats of Layer 2 or Layer 8).
  */
 data class GauntletGameLineup(
     val layer2Easy: EasyChallenge,
@@ -108,28 +112,68 @@ data class GauntletGameLineup(
     val layer8Hard: HardChallenge,
 ) {
     companion object {
+        @Volatile
+        private var lastGeneratedLineup: GauntletGameLineup? = null
+
         fun random(
             rng: SecureRandom = SecureRandom(),
             includeSudoku: Boolean = true,
+            previous: GauntletGameLineup? = null,
         ): GauntletGameLineup {
-            val mediumPool = if (includeSudoku) {
-                MediumChallenge.entries
-            } else {
-                MediumChallenge.entries.filter { it != MediumChallenge.MINI_SUDOKU }
+            val kotlinRng = java.util.Random(rng.nextLong())
+            val easyPool = EasyChallenge.entries.filter { it != previous?.layer2Easy }
+                .ifEmpty { EasyChallenge.entries }
+            val easy = easyPool[rng.nextInt(easyPool.size)]
+
+            val hardPool = HardChallenge.entries.filter { it != previous?.layer8Hard }
+                .ifEmpty { HardChallenge.entries }
+            val hard = hardPool[rng.nextInt(hardPool.size)]
+
+            val mediumPool = MediumChallenge.entries.filter { candidate ->
+                (includeSudoku || candidate != MediumChallenge.MINI_SUDOKU) &&
+                    candidate.name != hard.name
             }
-            val mediums = mediumPool.shuffled(java.util.Random(rng.nextLong()))
+            val mediums = mediumPool.shuffled(kotlinRng)
             return GauntletGameLineup(
-                layer2Easy = EasyChallenge.entries[rng.nextInt(EasyChallenge.entries.size)],
+                layer2Easy = easy,
                 layer4Medium = mediums[0],
                 layer6Medium = mediums[1],
-                layer8Hard = HardChallenge.entries[rng.nextInt(HardChallenge.entries.size)],
+                layer8Hard = hard,
             )
+        }
+
+        fun nextSessionLineup(includeSudoku: Boolean): GauntletGameLineup {
+            val next = random(includeSudoku = includeSudoku, previous = lastGeneratedLineup)
+            lastGeneratedLineup = next
+            return next
         }
     }
 }
 
 /**
- * 7-Layer Unlock Gauntlet Screen:
+ * Returns true only if transforming [old] into [new] inserts at most 1 character.
+ * Unlike a naive `new.length - old.length <= 1` check, this uses common-prefix/common-suffix
+ * diffing so selecting existing text and pasting from an IME clipboard strip is also rejected.
+ */
+internal fun isSingleCharManualEdit(old: String, new: String): Boolean {
+    if (old == new) return true
+    var prefix = 0
+    val minLen = minOf(old.length, new.length)
+    while (prefix < minLen && old[prefix] == new[prefix]) {
+        prefix++
+    }
+    var suffix = 0
+    while (suffix < minLen - prefix &&
+        old[old.length - 1 - suffix] == new[new.length - 1 - suffix]
+    ) {
+        suffix++
+    }
+    val insertedCount = new.length - prefix - suffix
+    return insertedCount <= 1
+}
+
+/**
+ * 9-Layer Unlock Gauntlet Screen:
  * Leaving this screen resets progress back to Layer 1.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -139,7 +183,8 @@ fun UnlockGauntletScreen(
     verifyPassword: (String) -> Boolean,
     verifyPattern: (List<Int>) -> Boolean,
     persistedLockedUntilElapsedMs: Long = 0L,
-    onLockoutTriggered: (Long) -> Unit = {},
+    onFailedAttempt: (maxAttempts: Int, lockoutDurationMs: Long) -> Unit = { _, _ -> },
+    onCredentialVerified: () -> Unit = {},
     hasRecoveryKeyConfigured: Boolean = false,
     recoveryTimer: RecoveryTimerState = RecoveryTimerState(),
     verifyRecoveryKey: (String) -> Boolean = { false },
@@ -157,12 +202,10 @@ fun UnlockGauntletScreen(
     var showRecoveryDialog by remember { mutableStateOf(false) }
     // Bumped on every hard reset so ALL per-layer state (typed text, game progress) is discarded.
     var resetNonce by remember { mutableIntStateOf(0) }
-    var failedAttempts by remember { mutableIntStateOf(0) }
-    var lockedUntilElapsedMs by remember { mutableLongStateOf(persistedLockedUntilElapsedMs) }
-    val effectiveLockedUntilElapsedMs = maxOf(lockedUntilElapsedMs, persistedLockedUntilElapsedMs)
-    // Fresh rotating mini-game lineup on every unlock attempt and every hard reset (zero muscle memory).
+    val effectiveLockedUntilElapsedMs = persistedLockedUntilElapsedMs
+    // Fresh rotating mini-game lineup on every unlock attempt and every hard reset (no back-to-back repeats).
     val gameLineup = remember(resetNonce, includeSudokuInGauntlet) {
-        GauntletGameLineup.random(includeSudoku = includeSudokuInGauntlet)
+        GauntletGameLineup.nextSessionLineup(includeSudoku = includeSudokuInGauntlet)
     }
 
     val hardReset: (String?) -> Unit = { message ->
@@ -171,15 +214,9 @@ fun UnlockGauntletScreen(
         resetNonce += 1
     }
 
-    // Registers a failed validation; repeated failures trigger a persisted brute-force lockout.
+    // Registers a failed validation in DataStore so Back/Cancel or rotation cannot reset attempts.
     val registerFailure: () -> Unit = {
-        failedAttempts += 1
-        if (failedAttempts >= MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT) {
-            failedAttempts = 0
-            val deadline = SystemClock.elapsedRealtime() + LOCKOUT_MS
-            lockedUntilElapsedMs = deadline
-            onLockoutTriggered(deadline)
-        }
+        onFailedAttempt(MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT, LOCKOUT_MS)
     }
 
     BackHandler { onCancel() }
@@ -302,12 +339,14 @@ fun UnlockGauntletScreen(
                         errorMessage = errorMessage,
                         lockedUntilElapsedMs = effectiveLockedUntilElapsedMs,
                         onForgotClick = { showRecoveryDialog = true },
+                        onDisplayErrorOnly = { errorMessage = it },
                         onError = {
                             errorMessage = it
                             registerFailure()
                         },
                         onSuccess = {
                             errorMessage = null
+                            onCredentialVerified()
                             currentLayer = 2
                         },
                     )
@@ -457,10 +496,13 @@ private fun Layer1PasswordStep(
     errorMessage: String?,
     lockedUntilElapsedMs: Long,
     onForgotClick: () -> Unit,
+    onDisplayErrorOnly: (String) -> Unit,
     onError: (String) -> Unit,
     onSuccess: () -> Unit,
 ) {
     var input by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     ShadcnCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -479,11 +521,10 @@ private fun Layer1PasswordStep(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { next ->
-                        // Reject bulk paste (> 1 char added at once)
-                        if (next.length - input.length <= 1) {
+                        if (isSingleCharManualEdit(input, next)) {
                             input = next
                         } else {
-                            onError("Clipboard paste is disabled. Type manually.")
+                            onDisplayErrorOnly("Clipboard paste is disabled. Type manually.")
                         }
                     },
                     label = { Text("Master Password", color = FocusColors.TextSecondary) },
@@ -509,18 +550,28 @@ private fun Layer1PasswordStep(
             }
             GradientButton(
                 onClick = {
+                    if (isVerifying) return@GradientButton
                     val waitMs = lockedUntilElapsedMs - SystemClock.elapsedRealtime()
                     if (waitMs > 0) {
-                        onError("Too many attempts. Try again in ${(waitMs + 999) / 1000}s.")
-                    } else if (verifyPassword(input)) {
-                        onSuccess()
+                        onDisplayErrorOnly("Too many attempts. Try again in ${(waitMs + 999) / 1000}s.")
                     } else {
-                        onError("Incorrect Master Password.")
+                        isVerifying = true
+                        val candidate = input
+                        scope.launch {
+                            val matched = withContext(Dispatchers.Default) { verifyPassword(candidate) }
+                            isVerifying = false
+                            if (matched) {
+                                onSuccess()
+                            } else {
+                                onError("Incorrect Master Password.")
+                            }
+                        }
                     }
                 },
+                enabled = !isVerifying,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Verify Password", fontWeight = FontWeight.SemiBold)
+                Text(if (isVerifying) "Verifying…" else "Verify Password", fontWeight = FontWeight.SemiBold)
             }
             TextButton(
                 onClick = onForgotClick,
@@ -544,6 +595,9 @@ private fun LayerPatternStep(
     onError: (String) -> Unit,
     onSuccess: () -> Unit,
 ) {
+    var isVerifying by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
     ShadcnCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -566,10 +620,16 @@ private fun LayerPatternStep(
                 modifier = Modifier.size(280.dp),
                 isError = errorMessage != null,
                 onPatternCompleted = { drawn ->
-                    if (verifyPattern(drawn)) {
-                        onSuccess()
-                    } else {
-                        onError("Pattern did not match.")
+                    if (isVerifying) return@PatternLockCanvas
+                    isVerifying = true
+                    scope.launch {
+                        val matched = withContext(Dispatchers.Default) { verifyPattern(drawn) }
+                        isVerifying = false
+                        if (matched) {
+                            onSuccess()
+                        } else {
+                            onError("Pattern did not match.")
+                        }
                     }
                 },
             )
@@ -687,9 +747,9 @@ private fun EasyTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        EasyChallenge.STROOP_CONFLICT -> "Step $layerNumber: Color match"
-                        EasyChallenge.SCHULTE_GRID -> "Step $layerNumber: Number grid"
+                        EasyChallenge.TACTILE_BLOCK_SLIDE -> "Step $layerNumber: Sliding puzzle"
                         EasyChallenge.MEMORY_MATCH -> "Step $layerNumber: Memory match"
+                        EasyChallenge.SCHULTE_GRID -> "Step $layerNumber: 1-to-25 number grid"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FocusColors.TextPrimary,
@@ -699,9 +759,9 @@ private fun EasyTierGameStep(
                 StatusPill(text = "EASY", accentColor = FocusColors.Emerald)
             }
             when (challenge) {
-                EasyChallenge.STROOP_CONFLICT -> StroopConflictGame(onCompleted = onSuccess)
-                EasyChallenge.SCHULTE_GRID -> SchulteGridGame(onCompleted = onSuccess)
+                EasyChallenge.TACTILE_BLOCK_SLIDE -> TactileBlockSlideGame(onSolved = onSuccess)
                 EasyChallenge.MEMORY_MATCH -> MemoryMatchGame(onCompleted = onSuccess)
+                EasyChallenge.SCHULTE_GRID -> SchulteGridGame(onCompleted = onSuccess)
             }
         }
     }
@@ -722,9 +782,10 @@ private fun MediumTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        MediumChallenge.TACTILE_BLOCK_SLIDE -> "Step $layerNumber: Sliding puzzle"
                         MediumChallenge.TRAFFIC_UNBLOCK -> "Step $layerNumber: Traffic unblock (×3)"
-                        MediumChallenge.MINI_MINESWEEPER -> "Step $layerNumber: Minesweeper 5×5"
+                        MediumChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Neon pulse lock"
+                        MediumChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Neon memory pad"
+                        MediumChallenge.TILE_2048 -> "Step $layerNumber: 2048 (reach 128)"
                         MediumChallenge.MINI_SUDOKU -> "Step $layerNumber: Mini Sudoku 6×6"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -735,9 +796,10 @@ private fun MediumTierGameStep(
                 StatusPill(text = "MEDIUM", accentColor = FocusColors.Amber)
             }
             when (challenge) {
-                MediumChallenge.TACTILE_BLOCK_SLIDE -> TactileBlockSlideGame(onSolved = onSuccess)
                 MediumChallenge.TRAFFIC_UNBLOCK -> TrafficUnblockGame(onSolved = onSuccess)
-                MediumChallenge.MINI_MINESWEEPER -> MiniMinesweeperGame(onCompleted = onSuccess)
+                MediumChallenge.NEON_PULSE_LOCK -> NeonPulseLockGame(onCompleted = onSuccess)
+                MediumChallenge.NEON_SYNTH_PAD -> NeonSynthPadGame(onCompleted = onSuccess)
+                MediumChallenge.TILE_2048 -> Tile2048Game(onCompleted = onSuccess)
                 MediumChallenge.MINI_SUDOKU -> MiniSudokuGame(onSolved = onSuccess)
             }
         }
@@ -759,9 +821,10 @@ private fun HardTierGameStep(
             ) {
                 Text(
                     text = when (challenge) {
-                        HardChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Memory pad"
-                        HardChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Pulse lock"
+                        HardChallenge.NEON_SYNTH_PAD -> "Step $layerNumber: Neon memory pad"
+                        HardChallenge.NEON_PULSE_LOCK -> "Step $layerNumber: Neon pulse lock"
                         HardChallenge.TILE_2048 -> "Step $layerNumber: 2048 (reach 128)"
+                        HardChallenge.TRAFFIC_UNBLOCK -> "Step $layerNumber: Traffic unblock (×3)"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FocusColors.TextPrimary,
@@ -774,6 +837,7 @@ private fun HardTierGameStep(
                 HardChallenge.NEON_SYNTH_PAD -> NeonSynthPadGame(onCompleted = onSuccess)
                 HardChallenge.NEON_PULSE_LOCK -> NeonPulseLockGame(onCompleted = onSuccess)
                 HardChallenge.TILE_2048 -> Tile2048Game(onCompleted = onSuccess)
+                HardChallenge.TRAFFIC_UNBLOCK -> TrafficUnblockGame(onSolved = onSuccess)
             }
         }
     }

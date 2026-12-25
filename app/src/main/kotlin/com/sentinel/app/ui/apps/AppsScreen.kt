@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +75,9 @@ fun AppsScreen(
     onSearchQueryChange: (String) -> Unit,
     onSaveLimit: (packageName: String, appName: String, newLimitMinutes: Int, requiresGauntlet: Boolean) -> Unit,
     onDeleteLimit: (packageName: String, requiresGauntlet: Boolean) -> Unit,
+    onEnableRewire: (packageName: String, appName: String) -> Unit = { _, _ -> },
+    onDisableRewire: (packageName: String, appName: String, requiresGauntlet: Boolean) -> Unit = { _, _, _ -> },
+    loadAppIcon: suspend (String) -> ImageBitmap? = { null },
     modifier: Modifier = Modifier,
 ) {
     var selectedItem by remember { mutableStateOf<AppRowItem?>(null) }
@@ -98,7 +103,7 @@ fun AppsScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Set daily allowances or instant-block installed apps",
+                    text = "Tap any app for daily limits or 4-phase Rewire Mode",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -157,6 +162,7 @@ fun AppsScreen(
                 items(uiState.apps, key = { it.app.packageName }) { item ->
                     AppTimerRow(
                         item = item,
+                        loadAppIcon = loadAppIcon,
                         onClick = { selectedItem = item },
                     )
                 }
@@ -198,6 +204,18 @@ fun AppsScreen(
                     val requiresGauntlet = uiState.isStrictLockEnabled && current.limit != null
                     selectedItem = null
                     onDeleteLimit(current.app.packageName, requiresGauntlet)
+                },
+                onToggleRewire = { enable ->
+                    selectedItem = null
+                    if (enable) {
+                        onEnableRewire(current.app.packageName, current.app.appName)
+                    } else {
+                        onDisableRewire(
+                            current.app.packageName,
+                            current.app.appName,
+                            uiState.isStrictLockEnabled,
+                        )
+                    }
                 },
             )
         }
@@ -267,9 +285,15 @@ fun AppsScreen(
 @Composable
 private fun AppTimerRow(
     item: AppRowItem,
+    loadAppIcon: suspend (String) -> ImageBitmap?,
     onClick: () -> Unit,
 ) {
     val limit = item.limit
+    val iconBitmap by produceState(initialValue = item.app.icon, key1 = item.app.packageName) {
+        if (value == null) {
+            value = loadAppIcon(item.app.packageName)
+        }
+    }
     ShadcnCard(
         modifier = Modifier.fillMaxWidth(),
         borderColor = if (limit != null) FocusColors.Indigo.copy(alpha = 0.45f) else FocusColors.HairlineBorder,
@@ -281,9 +305,10 @@ private fun AppTimerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (item.app.icon != null) {
+            val resolvedIcon = iconBitmap
+            if (resolvedIcon != null) {
                 Image(
-                    bitmap = item.app.icon,
+                    bitmap = resolvedIcon,
                     contentDescription = item.app.appName,
                     modifier = Modifier
                         .size(42.dp)
@@ -320,6 +345,12 @@ private fun AppTimerRow(
             }
 
             when {
+                item.rewireSchedule != null -> {
+                    StatusPill(
+                        text = "Rewire P${item.rewireSchedule.phase.level}",
+                        accentColor = FocusColors.Indigo,
+                    )
+                }
                 limit == null -> {
                     StatusPill(text = "Unlimited", accentColor = FocusColors.TextMuted)
                 }
@@ -356,6 +387,7 @@ private fun AppTimerBottomSheetContent(
     isStrictLockEnabled: Boolean,
     onSave: (Int) -> Unit,
     onDelete: () -> Unit,
+    onToggleRewire: (Boolean) -> Unit,
 ) {
     val existing = item.limit
     val presets = listOf(
@@ -459,10 +491,16 @@ private fun AppTimerBottomSheetContent(
             value = customInput,
             onValueChange = { raw ->
                 val digits = raw.filter { it.isDigit() }.take(4)
-                customInput = digits
-                digits.toIntOrNull()?.let { selectedMinutes = it }
+                val parsed = digits.toIntOrNull()
+                if (parsed != null) {
+                    val clamped = parsed.coerceAtMost(1440)
+                    customInput = clamped.toString()
+                    selectedMinutes = clamped
+                } else {
+                    customInput = ""
+                }
             },
-            label = { Text("Custom daily minutes", color = FocusColors.TextSecondary) },
+            label = { Text("Custom daily minutes (0–1440)", color = FocusColors.TextSecondary) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             shape = RoundedCornerShape(12.dp),
@@ -477,6 +515,7 @@ private fun AppTimerBottomSheetContent(
 
         GradientButton(
             onClick = { onSave(selectedMinutes) },
+            enabled = customInput.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (willTriggerGauntletOnSave) {
@@ -488,6 +527,28 @@ private fun AppTimerBottomSheetContent(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+        }
+
+        val isRewireActive = item.rewireSchedule != null
+        OutlinedButton(
+            onClick = { onToggleRewire(!isRewireActive) },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.65f)),
+        ) {
+            Text(
+                text = if (isRewireActive) {
+                    if (isStrictLockEnabled) {
+                        "Disable Rewire Mode (Requires Gauntlet)"
+                    } else {
+                        "Disable Rewire Mode (Phase ${item.rewireSchedule.phase.level})"
+                    }
+                } else {
+                    "Switch to Rewire Mode (4-Phase Unwind)"
+                },
+                color = FocusColors.Indigo,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
 
         if (existing != null) {

@@ -6,8 +6,6 @@ import com.sentinel.app.ui.gauntlet.CaptchaGenerator
 import com.sentinel.app.ui.gauntlet.GauntletGameLineup
 import com.sentinel.app.ui.gauntlet.MediumChallenge
 import com.sentinel.app.ui.gauntlet.MemoryMatchLogic
-import com.sentinel.app.ui.gauntlet.MiniMinesweeperLogic
-import com.sentinel.app.ui.gauntlet.MiniMinesweeperState
 import com.sentinel.app.ui.gauntlet.MiniSudokuLogic
 import com.sentinel.app.ui.gauntlet.SchulteGridLogic
 import com.sentinel.app.ui.gauntlet.SlidingPuzzleLogic
@@ -107,27 +105,6 @@ class FocusShieldGauntletLogicTest {
     }
 
     @Test
-    fun `minesweeper guarantees safe first tap, flags cells, and clears when all safe cells revealed`() {
-        val rng = Random(123)
-        val afterFirst = MiniMinesweeperLogic.reveal(MiniMinesweeperState(), index = 12, random = rng)
-        assertTrue(afterFirst.initialized)
-        assertFalse(afterFirst.hitMine)
-        assertTrue(afterFirst.cells[12].revealed)
-        assertFalse(afterFirst.cells[12].hasMine)
-        assertEquals(5, afterFirst.cells.count { it.hasMine })
-
-        // Reveal every remaining safe cell -> board is cleared
-        var state = afterFirst
-        for (cell in state.cells) {
-            if (!cell.hasMine && !cell.revealed) {
-                state = MiniMinesweeperLogic.reveal(state, cell.index, rng)
-            }
-        }
-        assertTrue(state.isCleared)
-        assertFalse(state.hitMine)
-    }
-
-    @Test
     fun `stroop conflict has 6 distinct colors and always produces incongruent ink vs word`() {
         assertEquals(6, StroopColor.entries.size)
         val rng = Random(55)
@@ -160,10 +137,22 @@ class FocusShieldGauntletLogicTest {
         assertTrue(MiniSudokuLogic.hasConflict(broken, 0))
         assertFalse(MiniSudokuLogic.isSolved(broken))
 
-        // 30 random gauntlet lineups: Layer 4 & Layer 6 are ALWAYS distinct Medium games
-        repeat(30) {
-            val lineup = GauntletGameLineup.random()
-            assertFalse(lineup.layer4Medium == lineup.layer6Medium)
+        // 50 consecutive gauntlet lineups: all 4 game slots are distinct and never repeat Layer 2 or Layer 8 back-to-back
+        var prev: GauntletGameLineup? = null
+        repeat(50) {
+            val lineup = GauntletGameLineup.random(previous = prev)
+            val names = setOf(
+                lineup.layer2Easy.name,
+                lineup.layer4Medium.name,
+                lineup.layer6Medium.name,
+                lineup.layer8Hard.name,
+            )
+            assertEquals(4, names.size, "Expected 4 distinct games in $lineup")
+            if (prev != null) {
+                assertFalse(lineup.layer2Easy == prev!!.layer2Easy, "Layer 2 repeated back-to-back")
+                assertFalse(lineup.layer8Hard == prev!!.layer8Hard, "Layer 8 repeated back-to-back")
+            }
+            prev = lineup
         }
     }
 

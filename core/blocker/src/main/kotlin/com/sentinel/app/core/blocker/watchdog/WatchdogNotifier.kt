@@ -18,6 +18,7 @@ import com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver
 object WatchdogNotifier {
     private const val CHANNEL_ID = "focusshield_watchdog_alerts"
     private const val ALERT_NOTIFICATION_ID = 3001
+    private const val VPN_RESUME_NOTIFICATION_ID = 3002
 
     fun isAccessibilityEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
@@ -63,7 +64,7 @@ object WatchdogNotifier {
         val body = "$missingDesc while Sentinel protection is active. Tap to restore your shield immediately."
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_sentinel_notification)
-            .setContentTitle("Urgent: Sentinel Guard Disabled")
+            .setContentTitle("Urgent: Sentinel Disabled")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -78,6 +79,41 @@ object WatchdogNotifier {
     fun cancelProtectionAlert(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.cancel(ALERT_NOTIFICATION_ID) }
+    }
+
+    /**
+     * Prompts the user to resume the local DNS VPN when Android 15+ blocks starting a specialUse
+     * foreground service directly from BOOT_COMPLETED. Tapping the notification opens Sentinel
+     * with foreground-service launch eligibility.
+     */
+    fun notifyVpnResumeRequired(context: Context) {
+        val manager = ensureChannel(context)
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val pendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                context,
+                VPN_RESUME_NOTIFICATION_ID,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        val body = "Tap to turn Sentinel's extra website blocker back on after restart, or turn on Always-on VPN in Android Settings."
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_sentinel_notification)
+            .setContentTitle("Turn Sentinel blocker back on")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching { manager.notify(VPN_RESUME_NOTIFICATION_ID, notification) }
+    }
+
+    fun cancelVpnResumeAlert(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(VPN_RESUME_NOTIFICATION_ID) }
     }
 
     private fun ensureChannel(context: Context): NotificationManager {

@@ -1,5 +1,7 @@
 package com.sentinel.app.core.blocker.dns
 
+import java.util.Locale
+
 import java.nio.ByteBuffer
 
 /**
@@ -269,6 +271,15 @@ object DnsPacketParser {
             return null
         }
 
+        val ipTotalLen = readUInt16(packet, 2)
+        if (ipTotalLen < ipHeaderLen + UDP_HEADER_LEN + DNS_HEADER_LEN || ipTotalLen > length) {
+            return null
+        }
+
+        // Reject fragmented IPv4 packets (MF flag or non-zero fragment offset)
+        val flagsAndFrag = readUInt16(packet, 6)
+        if ((flagsAndFrag and 0x3FFF) != 0) return null
+
         val protocol = packet[9].toInt() and 0xFF
         if (protocol != PROTOCOL_UDP) return null
 
@@ -281,7 +292,7 @@ object DnsPacketParser {
         if (destPort != DNS_PORT) return null
 
         val udpLength = readUInt16(packet, udpOffset + 4)
-        if (udpLength < UDP_HEADER_LEN + DNS_HEADER_LEN || udpOffset + udpLength > length) {
+        if (udpLength < UDP_HEADER_LEN + DNS_HEADER_LEN || udpOffset + udpLength > ipTotalLen) {
             return null
         }
 
@@ -645,7 +656,7 @@ object DnsPacketParser {
             val labelLen = packet[offset].toInt() and 0xFF
             if (labelLen == 0) {
                 if (labels.isEmpty()) return null
-                return Pair(labels.joinToString(".").lowercase(), offset + 1)
+                return Pair(labels.joinToString(".").lowercase(Locale.ROOT), offset + 1)
             }
             if ((labelLen and 0xC0) != 0) return null
             if (labelLen > MAX_LABEL_LENGTH) return null
@@ -678,12 +689,12 @@ object DnsPacketParser {
             val b = dns[offset].toInt() and 0xFF
             if (b == 0) {
                 val nextStream = if (streamEndOffset == -1) offset + 1 else streamEndOffset
-                return Pair(labels.joinToString(".").lowercase(), nextStream)
+                return Pair(labels.joinToString(".").lowercase(Locale.ROOT), nextStream)
             }
             if ((b and 0xC0) == 0xC0) {
                 if (offset + 1 >= end) return null
                 val ptr = ((b and 0x3F) shl 8) or (dns[offset + 1].toInt() and 0xFF)
-                if (ptr >= end || !visited.add(ptr) || ++jumps > MAX_POINTER_JUMPS) return null
+                if (ptr < DNS_HEADER_LEN || ptr >= end || !visited.add(ptr) || ++jumps > MAX_POINTER_JUMPS) return null
                 if (streamEndOffset == -1) streamEndOffset = offset + 2
                 offset = ptr
             } else if ((b and 0xC0) != 0) {
@@ -711,7 +722,7 @@ object DnsPacketParser {
             if ((b and 0xC0) == 0xC0) {
                 if (offset + 1 >= end) return null
                 val ptr = ((b and 0x3F) shl 8) or (dns[offset + 1].toInt() and 0xFF)
-                if (ptr >= end || !visited.add(ptr) || ++jumps > MAX_POINTER_JUMPS) return null
+                if (ptr < DNS_HEADER_LEN || ptr >= end || !visited.add(ptr) || ++jumps > MAX_POINTER_JUMPS) return null
                 if (streamEnd == -1) streamEnd = offset + 2
                 offset = ptr
             } else if ((b and 0xC0) != 0) {

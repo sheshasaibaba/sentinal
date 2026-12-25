@@ -64,7 +64,13 @@ private enum class LiquidPhase {
     CHARGED_CONFIRM_PHRASE,
 }
 
-private const val FINAL_CONFIRM_PHRASE = "This is intentional and I am not breaking my vow"
+private val FINAL_CONFIRM_PHRASES = listOf(
+    "I choose this deliberately, not out of habit",
+    "My focus is my choice, and I own this unlock",
+    "No impulse here, I am unlocking with a clear head",
+    "I stand behind this decision and my time",
+    "Clear mind, real reason, no autopilot",
+)
 
 // ~25 seconds of continuous unbroken holding; lifting early immediately flushes at 0.90/sec.
 // A 0.35s valve-pressurize warmup on each new touch makes rapid tap-spamming mathematically impossible.
@@ -95,6 +101,7 @@ fun LiquidNeonRechargeStep(
     var displayedPercent by remember { mutableIntStateOf(2) }
     var secondsLeft by remember { mutableIntStateOf(25) }
     var typedPhrase by remember { mutableStateOf("") }
+    val activePhrase = remember { FINAL_CONFIRM_PHRASES.random() }
 
     // Draw-phase animated state (never read during composition)
     val fillLevelState = remember { mutableFloatStateOf(MIN_FLOOR_LEVEL) }
@@ -108,9 +115,15 @@ fun LiquidNeonRechargeStep(
     val crestLinePath = remember { Path() }
     val vortexPath = remember { Path() }
 
-    LaunchedEffect(Unit) {
+    // Stop the 60-120fps frame loop once the tank is 100% charged so typing uses zero animation CPU/GPU.
+    LaunchedEffect(phase) {
+        if (phase != LiquidPhase.HOLD_TO_CHARGE) {
+            streamFlowState.floatValue = 0f
+            isFlushing = false
+            return@LaunchedEffect
+        }
         var lastNanos = 0L
-        while (true) {
+        while (phase == LiquidPhase.HOLD_TO_CHARGE) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceAtMost(0.05f)
@@ -187,7 +200,7 @@ fun LiquidNeonRechargeStep(
         ) {
             StatusPill(
                 text = when {
-                    phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Tank full"
+                    phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Core charged"
                     isFlushing -> "Draining"
                     isHolding -> "${secondsLeft}s left"
                     else -> "Hold for 25s"
@@ -573,10 +586,10 @@ fun LiquidNeonRechargeStep(
                 ) {
                     Text(
                         text = when {
-                            phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Tank full"
+                            phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Core charged"
                             isFlushing -> "Draining"
                             isHolding -> "${secondsLeft}s left"
-                            else -> "Hold to fill"
+                            else -> "Hold to charge"
                         },
                         style = MaterialTheme.typography.titleLarge.merge(TabularNumStyle),
                         color = Color.White,
@@ -584,7 +597,7 @@ fun LiquidNeonRechargeStep(
                         textAlign = TextAlign.Center,
                     )
                     val subline = when {
-                        phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Type the line below to finish"
+                        phase == LiquidPhase.CHARGED_CONFIRM_PHRASE -> "Sign off below to break the seal"
                         isFlushing -> "Hold without lifting to fill it back up"
                         isHolding -> "Keep holding"
                         else -> "Hold for 25 seconds without letting go"
@@ -619,11 +632,11 @@ fun LiquidNeonRechargeStep(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(FocusColors.SurfaceElevated)
-                    .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
+                    .border(1.dp, FocusColors.Emerald.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(14.dp),
             ) {
                 Text(
-                    text = FINAL_CONFIRM_PHRASE,
+                    text = activePhrase,
                     style = MaterialTheme.typography.bodyMedium,
                     color = FocusColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold,
@@ -634,13 +647,13 @@ fun LiquidNeonRechargeStep(
                 OutlinedTextField(
                     value = typedPhrase,
                     onValueChange = { next ->
-                        if (next.length - typedPhrase.length <= 1) {
+                        if (isSingleCharManualEdit(typedPhrase, next)) {
                             typedPhrase = next
                         } else {
-                            onError("Clipboard paste is disabled. Type manually.")
+                            onError("Paste is disabled. Type it manually.")
                         }
                     },
-                    label = { Text("Exact confirmation phrase", color = FocusColors.TextSecondary) },
+                    label = { Text("Type the line above to sign off", color = FocusColors.TextSecondary) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         autoCorrectEnabled = false,
@@ -664,7 +677,7 @@ fun LiquidNeonRechargeStep(
             GradientButton(
                 onClick = {
                     val normalized = typedPhrase.trim().replace(Regex("\\s+"), " ")
-                    if (normalized == FINAL_CONFIRM_PHRASE) {
+                    if (normalized == activePhrase) {
                         onCompleted()
                     } else {
                         onError("Type the line exactly as shown.")
@@ -672,7 +685,7 @@ fun LiquidNeonRechargeStep(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Confirm and unlock", fontWeight = FontWeight.SemiBold)
+                Text("Break the seal and unlock", fontWeight = FontWeight.SemiBold)
             }
         }
     }

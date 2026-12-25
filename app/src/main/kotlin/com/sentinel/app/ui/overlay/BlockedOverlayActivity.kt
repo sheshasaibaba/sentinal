@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,11 +51,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.sentinel.app.BlockerApplication
 import com.sentinel.app.MainActivity
 import com.sentinel.app.R
+import com.sentinel.app.core.blocker.BlockerRuntimeBridge
 import com.sentinel.app.core.blocker.accessibility.BlockerAccessibilityService
 import com.sentinel.app.core.data.model.FocusShieldSettings
+import com.sentinel.app.core.data.rewire.RewireDecision
+import com.sentinel.app.core.data.rewire.RewirePhase
+import com.sentinel.app.core.data.rewire.RewireState
+import kotlinx.coroutines.launch
 import com.sentinel.app.ui.theme.FocusColors
 import com.sentinel.app.ui.theme.FocusShieldTheme
 import com.sentinel.app.ui.theme.GradientButton
@@ -69,10 +76,50 @@ class BlockedOverlayActivity : ComponentActivity() {
     private var reason by mutableStateOf("Blocked by Sentinel to protect your focus.")
     private var blockedBrowserPkg by mutableStateOf<String?>(null)
 
+    // Rewire Mode gate state (null = classic hard-block overlay)
+    private var rewireState by mutableStateOf<RewireState?>(null)
+    private var rewireTargetId by mutableStateOf<String?>(null)
+    private var rewirePackageName by mutableStateOf<String?>(null)
+    private var rewirePhase by mutableStateOf(RewirePhase.PHASE_1)
+    private var rewireCountdownSec by mutableStateOf(0)
+    private var rewireCooldownSec by mutableStateOf(0L)
+    private var rewireWebUrl by mutableStateOf<String?>(null)
+    private var rewirePassesRemaining by mutableStateOf(0)
+
     private fun applyIntent(intent: Intent?) {
         intent?.getStringExtra(EXTRA_TARGET)?.let { blockedTarget = it }
         intent?.getStringExtra(EXTRA_REASON)?.let { reason = it }
         blockedBrowserPkg = intent?.getStringExtra(EXTRA_BLOCKED_BROWSER_PKG)
+
+        val stateRaw = intent?.getStringExtra(EXTRA_REWIRE_STATE)
+        rewireState = stateRaw?.let { runCatching { RewireState.valueOf(it) }.getOrNull() }
+        rewireTargetId = intent?.getStringExtra(EXTRA_REWIRE_TARGET_ID)
+        rewirePackageName = intent?.getStringExtra(EXTRA_REWIRE_PACKAGE)
+        rewirePhase = RewirePhase.fromLevel(intent?.getIntExtra(EXTRA_REWIRE_PHASE, 1) ?: 1)
+        rewireCountdownSec = intent?.getIntExtra(EXTRA_REWIRE_COUNTDOWN, 0) ?: 0
+        rewireCooldownSec = intent?.getLongExtra(EXTRA_REWIRE_COOLDOWN, 0L) ?: 0L
+        rewireWebUrl = intent?.getStringExtra(EXTRA_REWIRE_WEB_URL)
+        rewirePassesRemaining = intent?.getIntExtra(EXTRA_REWIRE_PASSES, 0) ?: 0
+    }
+
+    private fun resumeTargetApp(pkg: String?) {
+        if (!pkg.isNullOrBlank()) {
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            if (launchIntent != null) {
+                runCatching { startActivity(launchIntent) }
+            }
+        }
+        finish()
+    }
+
+    private fun openWebFallback(url: String) {
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(viewIntent) }
+        finish()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -91,14 +138,20 @@ class BlockedOverlayActivity : ComponentActivity() {
     }
 
     private fun returnToBrowserSafeTab(browserPkg: String) {
-        val safeIntent = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse(BlockerAccessibilityService.SAFE_BROWSER_REDIRECT_URL),
-        ).apply {
-            setPackage(browserPkg)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // BlockerAccessibilityService already switched the browser onto 1 safe tab before showing
+        // this overlay. Re-launch/resume the browser task instead of firing a second ACTION_VIEW
+        // intent so we never open a duplicate second tab.
+        val resumeIntent = packageManager.getLaunchIntentForPackage(browserPkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
-        runCatching { startActivity(safeIntent) }
+        if (resumeIntent != null) {
+            runCatching { startActivity(resumeIntent) }
+        }
+        finish()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
         finish()
     }
 
@@ -111,29 +164,69 @@ class BlockedOverlayActivity : ComponentActivity() {
 
         applyIntent(intent)
 
-        val settingsRepo = (application as BlockerApplication).container.settingsRepository
+        val container = (application as BlockerApplication).container
+        val settingsRepo = container.settingsRepository
+        val rewireRepo = container.rewireRepository
 
         setContent {
+            val initialSettings = remember {
+                BlockerRuntimeBridge.latestSettings.get() ?: FocusShieldSettings()
+            }
             val settings by settingsRepo.settings.collectAsStateWithLifecycle(
-                initialValue = FocusShieldSettings(),
+                initialValue = initialSettings,
             )
             FocusShieldTheme {
                 BackHandler { goHome() }
-                BlockedOverlayScreen(
-                    blockedTarget = blockedTarget,
-                    reason = reason,
-                    motivationNote = settings.motivationNote,
-                    blockedBrowserPkg = blockedBrowserPkg,
-                    onReturnToBrowserSafeTab = { pkg -> returnToBrowserSafeTab(pkg) },
-                    onGoHome = ::goHome,
-                    onOpenFocusShield = {
-                        val appIntent = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        }
-                        startActivity(appIntent)
-                        finish()
-                    },
-                )
+                val activeRewireState = rewireState
+                val activeTargetId = rewireTargetId
+                if (activeRewireState != null && activeTargetId != null) {
+                    RewireGateScreen(
+                        displayName = blockedTarget,
+                        state = activeRewireState,
+                        phase = rewirePhase,
+                        reason = reason,
+                        initialCountdownSec = rewireCountdownSec,
+                        initialCooldownRemainingSec = rewireCooldownSec,
+                        webFallbackUrl = rewireWebUrl,
+                        passesRemaining = rewirePassesRemaining,
+                        onBackOutHome = ::goHome,
+                        onSwapToWeb = ::openWebFallback,
+                        onContinueMindful = { intention ->
+                            lifecycleScope.launch {
+                                rewireRepo.grantMindfulSession(activeTargetId, intention)
+                                resumeTargetApp(rewirePackageName)
+                            }
+                        },
+                        onConsumePass = { intention ->
+                            lifecycleScope.launch {
+                                rewireRepo.consumePass(activeTargetId, intention)
+                                resumeTargetApp(rewirePackageName)
+                            }
+                        },
+                        onLogSlip = { intention, hold48h ->
+                            lifecycleScope.launch {
+                                rewireRepo.recordSlip(activeTargetId, intention, hold48h)
+                                resumeTargetApp(rewirePackageName)
+                            }
+                        },
+                    )
+                } else {
+                    BlockedOverlayScreen(
+                        blockedTarget = blockedTarget,
+                        reason = reason,
+                        motivationNote = settings.motivationNote,
+                        blockedBrowserPkg = blockedBrowserPkg,
+                        onReturnToBrowserSafeTab = { pkg -> returnToBrowserSafeTab(pkg) },
+                        onGoHome = ::goHome,
+                        onOpenFocusShield = {
+                            val appIntent = Intent(this, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            }
+                            startActivity(appIntent)
+                            finish()
+                        },
+                    )
+                }
             }
         }
     }
@@ -142,6 +235,41 @@ class BlockedOverlayActivity : ComponentActivity() {
         private const val EXTRA_TARGET = "extra_blocked_target"
         private const val EXTRA_REASON = "extra_blocked_reason"
         private const val EXTRA_BLOCKED_BROWSER_PKG = "extra_blocked_browser_pkg"
+        private const val EXTRA_REWIRE_STATE = "extra_rewire_state"
+        private const val EXTRA_REWIRE_TARGET_ID = "extra_rewire_target_id"
+        private const val EXTRA_REWIRE_PACKAGE = "extra_rewire_package"
+        private const val EXTRA_REWIRE_PHASE = "extra_rewire_phase"
+        private const val EXTRA_REWIRE_COUNTDOWN = "extra_rewire_countdown"
+        private const val EXTRA_REWIRE_COOLDOWN = "extra_rewire_cooldown"
+        private const val EXTRA_REWIRE_WEB_URL = "extra_rewire_web_url"
+        private const val EXTRA_REWIRE_PASSES = "extra_rewire_passes"
+
+        fun launchRewireGate(
+            context: Context,
+            packageName: String,
+            displayName: String,
+            decision: RewireDecision,
+        ) {
+            val intent = Intent(context, BlockedOverlayActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_TARGET, displayName)
+                putExtra(EXTRA_REASON, decision.reason)
+                putExtra(EXTRA_REWIRE_STATE, decision.state.name)
+                putExtra(EXTRA_REWIRE_TARGET_ID, decision.targetId)
+                putExtra(EXTRA_REWIRE_PACKAGE, packageName)
+                putExtra(EXTRA_REWIRE_PHASE, decision.phase.level)
+                putExtra(EXTRA_REWIRE_COUNTDOWN, decision.countdownSeconds)
+                putExtra(EXTRA_REWIRE_COOLDOWN, decision.cooldownRemainingSeconds)
+                putExtra(EXTRA_REWIRE_PASSES, decision.passesRemaining)
+                if (!decision.webFallbackUrl.isNullOrBlank()) {
+                    putExtra(EXTRA_REWIRE_WEB_URL, decision.webFallbackUrl)
+                }
+            }
+            runCatching { context.startActivity(intent) }
+        }
 
         fun launch(
             context: Context,

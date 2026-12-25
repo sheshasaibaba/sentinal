@@ -114,6 +114,55 @@ object DefaultBlockRules {
         "com.reddit.frontpage",
     )
 
+    /**
+     * Built-in Adult Content blocklist (enabled by default while Sentinel Shield is active).
+     * Covers major Western, Indian, and Asian adult domains; DomainMatcher matches all subdomains.
+     */
+    val adultDomains: Set<String> = setOf(
+        // Western / Global
+        "pornhub.com", "pornhubpremium.com", "xvideos.com", "xvideos2.com", "xvideos3.com",
+        "xnxx.com", "xnxx2.com", "xnxx3.com", "xhamster.com", "xhamster.desi", "xhamster2.com",
+        "xhamster3.com", "xhamster42.desi", "redtube.com", "youporn.com", "tube8.com",
+        "spankbang.com", "eporner.com", "txxx.com", "hclips.com", "upornia.com",
+        "beeg.com", "hqporner.com", "tnaflix.com", "drtuber.com", "porn.com",
+        "porntrex.com", "pornone.com", "porndoe.com", "pornzog.com", "pornhat.com",
+        "motherless.com", "daftsex.com", "sxyprn.com", "vporn.com", "nuvid.com",
+        "sunporno.com", "gotporn.com", "fapello.com", "coomer.su", "kemono.su",
+        "onlyfans.com", "fansly.com", "chaturbate.com", "stripchat.com", "bongacams.com",
+        "livejasmin.com", "cam4.com", "myfreecams.com", "camsoda.com", "flirt4free.com",
+        "brazzers.com", "bangbros.com", "realitykings.com", "naughtyamerica.com",
+        "mofos.com", "vixen.com", "blacked.com", "tushy.com", "deeper.com",
+        "evilangel.com", "kink.com", "manyvids.com", "clips4sale.com", "iwantclips.com",
+        "literotica.com", "rule34.xxx", "rule34video.com", "e621.net", "gelbooru.com",
+        "danbooru.donmai.us", "nhentai.net", "hentaihaven.xxx", "hanime.tv", "hitomi.la",
+        "e-hentai.org", "exhentai.org", "luscious.net", "multporn.net", "8muses.com",
+        "sex.com", "youjizz.com", "jizzbunker.com", "fux.com", "thumbzilla.com",
+        "zbporn.com", "4tube.com", "fapvid.com", "fuq.com", "alohatube.com",
+        "efukt.com", "heavy-r.com", "yespornplease.sexy", "anyporn.com", "iceporn.com",
+        // Indian / South Asian
+        "desipapa.com", "desixnxx.net", "desiporn.tube", "indianpornvideos.com",
+        "indianpornvideos2.com", "fsiblog.cc", "fsiblog5.com", "antarvasna.com",
+        "antarvasna3.com", "antarvasnaphotos.com", "bhabhixxx.com", "desibhabhi.net",
+        "kamababa.com", "kamababa2.com", "kamababa.desi", "masalaseen.com",
+        "masaladesi.com", "mallu.desi", "mallusex.net", "tamilsex.net", "telugusex.net",
+        "hindisex.net", "xossip.com", "xforum.live", "exbii.com", "indiansexstories.net",
+        "indiansexstories2.net", "desisexstories.net", "ullu.app", "kooku.app",
+        "hotshots.app", "desitales2.com", "sexvid.xxx", "xxxbp.tv", "bfsex.net",
+        "indiangilma.com", "desijugaad.net", "desimms.com", "mmsbee.com", "desikahani.net",
+        "mastkahani.com", "hindipornvideos.com", "indiansexmms.net", "desifakes.com",
+        // Asian / East & Southeast Asian
+        "javhd.com", "javbus.com", "javdb.com", "javlibrary.com", "javmost.com",
+        "javdoe.com", "javguru.com", "jav.guru", "javgg.net", "javbangers.com",
+        "missav.com", "missav.ws", "missav.ai", "jable.tv", "netflav.com",
+        "supjav.com", "hpjav.tv", "avgle.com", "av01.tv", "avtb.net",
+        "caribbeancom.com", "1pondo.tv", "tokyo-hot.com", "heyzo.com", "dmm.co.jp",
+        "r18.com", "fc2.com", "thisav.com", "91porn.com", "caoliu.com",
+        "t66y.com", "sis001.com", "javfree.me", "javfor.me", "javfinder.la",
+        "asianporn.com", "asianssex.com", "koreanbj.club", "kpopdeepfakes.net",
+        "javct.net", "javstream.tv", "javcl.com", "javsub.co", "javtiful.com",
+        "watchjavonline.com", "bestjavporn.com", "vjav.com", "njav.tv", "123av.com",
+    )
+
     private val presetAliases: Map<String, PopularAppPreset> = buildMap {
         for (preset in popularApps) {
             put(preset.canonicalKey, preset)
@@ -174,6 +223,8 @@ interface BlocklistRepository {
     fun observeEnabledKeywords(): Flow<Set<String>>
     fun observeRecentLogs(limit: Int = 50): Flow<List<BlockLogEntry>>
     fun observeTodayBlockCount(startOfDayEpochMs: Long): Flow<Int>
+    fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
+    fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
     fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int = 4): Flow<List<ResistedTargetStat>>
 
     suspend fun seedDefaultsIfEmpty()
@@ -193,6 +244,7 @@ interface BlocklistRepository {
     suspend fun deleteBlockedTarget(id: Long)
 
     suspend fun recordBlockEvent(target: String, source: BlockSource)
+    suspend fun clearRecentLogDetails()
     suspend fun clearLogs()
 }
 
@@ -200,8 +252,7 @@ class RoomBlocklistRepository(
     private val dao: BlockerDao,
 ) : BlocklistRepository {
 
-    @Volatile
-    private var logWriteCounter = 0
+    private val logWriteCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
     override fun observeAppLimits(): Flow<List<AppLimit>> =
         dao.observeAppLimits().map { list ->
@@ -262,7 +313,7 @@ class RoomBlocklistRepository(
         dao.observeBlockedTargetsByType(BlockedTargetType.UNINSTALLED_APP).map { targets ->
             buildSet {
                 for (target in targets) {
-                    val trimmed = target.value.trim().lowercase()
+                    val trimmed = target.value.trim().lowercase(java.util.Locale.ROOT)
                     if (trimmed.length >= 2) {
                         add(trimmed)
                         // Also include exact known Android package IDs (e.g. TikTok -> com.zhiliaoapp.musically)
@@ -292,21 +343,19 @@ class RoomBlocklistRepository(
     override fun observeTodayBlockCount(startOfDayEpochMs: Long): Flow<Int> =
         dao.observeBlockCountSince(startOfDayEpochMs)
 
+    override fun observeWebsiteBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+        dao.observeWebsiteBlockCountSince(sinceEpochMs)
+
+    override fun observeAppBlockCountSince(sinceEpochMs: Long): Flow<Int> =
+        dao.observeAppBlockCountSince(sinceEpochMs)
+
     override fun observeMostResistedTargets(sinceEpochMs: Long, limit: Int): Flow<List<ResistedTargetStat>> =
         dao.observeMostResistedTargets(sinceEpochMs, limit).map { rows ->
             rows.map { ResistedTargetStat(target = it.target, count = it.count) }
         }
 
     override suspend fun seedDefaultsIfEmpty() {
-        if (dao.countBlockedTargets() == 0) {
-            dao.insertBlockedTargets(
-                listOf(
-                    BlockedTargetEntity(value = "Reddit", type = BlockedTargetType.UNINSTALLED_APP),
-                    BlockedTargetEntity(value = "reddit.com", type = BlockedTargetType.WEBSITE),
-                    BlockedTargetEntity(value = "redd.it", type = BlockedTargetType.WEBSITE),
-                ),
-            )
-        }
+        // Fresh installs start clean with zero pre-blocked apps or websites; users choose their own rules.
     }
 
     override suspend fun setAppLimit(
@@ -315,25 +364,12 @@ class RoomBlocklistRepository(
         dailyLimitMinutes: Int,
         usedMinutesToday: Int,
     ) {
-        val safeLimit = dailyLimitMinutes.coerceAtLeast(0)
-        val today = LocalDate.now().toString()
-        // Re-saving a limit must never refund minutes already consumed today (bypass vector).
-        val existing = dao.getAllAppLimitsSnapshot().firstOrNull { it.packageName == packageName }
-        val carriedUsage = if (existing != null && existing.lastResetDate >= today) {
-            existing.usedMinutesToday
-        } else {
-            0
-        }
-        val used = maxOf(usedMinutesToday, carriedUsage).coerceAtLeast(0)
-        dao.upsertAppLimit(
-            AppLimitEntity(
-                packageName = packageName,
-                appName = appName,
-                dailyLimitMinutes = safeLimit,
-                usedMinutesToday = used,
-                lastResetDate = maxOf(today, existing?.lastResetDate ?: today),
-                isBlocked = safeLimit == 0 || used >= safeLimit,
-            ),
+        dao.setAppLimitAtomic(
+            packageName = packageName,
+            appName = appName,
+            dailyLimitMinutes = dailyLimitMinutes,
+            usedMinutesToday = usedMinutesToday,
+            todayDate = LocalDate.now().toString(),
         )
     }
 
@@ -341,28 +377,10 @@ class RoomBlocklistRepository(
         usageMinutesByPackage: Map<String, Int>,
         todayDate: String,
     ) {
-        val currentLimits = dao.getAllAppLimitsSnapshot()
-        for (entity in currentLimits) {
-            // ISO dates compare lexicographically; only roll forward so moving the system clock
-            // backwards cannot reset today's consumed allowance.
-            val isNewDay = todayDate > entity.lastResetDate
-            val reportedMinutes = usageMinutesByPackage[entity.packageName] ?: 0
-            val nextUsed = if (isNewDay) {
-                reportedMinutes.coerceAtLeast(0)
-            } else {
-                maxOf(entity.usedMinutesToday, reportedMinutes).coerceAtLeast(0)
-            }
-            val nextBlocked = entity.dailyLimitMinutes == 0 || nextUsed >= entity.dailyLimitMinutes
-            if (isNewDay || nextUsed != entity.usedMinutesToday || nextBlocked != entity.isBlocked) {
-                dao.upsertAppLimit(
-                    entity.copy(
-                        usedMinutesToday = nextUsed,
-                        lastResetDate = maxOf(todayDate, entity.lastResetDate),
-                        isBlocked = nextBlocked,
-                    ),
-                )
-            }
-        }
+        dao.syncDailyAppUsageAtomic(
+            usageMinutesByPackage = usageMinutesByPackage,
+            todayDate = todayDate,
+        )
     }
 
     override suspend fun deleteAppLimit(packageName: String) {
@@ -380,6 +398,9 @@ class RoomBlocklistRepository(
         if (type == BlockedTargetType.UNINSTALLED_APP && cleaned.length < 2) {
             return false
         }
+        if (type == BlockedTargetType.UNINSTALLED_APP && dao.existsTargetIgnoreCase(cleaned, type)) {
+            return false
+        }
         return dao.insertBlockedTarget(
             BlockedTargetEntity(value = cleaned, type = type),
         ) != -1L
@@ -391,7 +412,15 @@ class RoomBlocklistRepository(
 
     override suspend fun recordBlockEvent(target: String, source: BlockSource) {
         dao.insertLog(BlockLogEntity(target = target, source = source.name))
-        if (++logWriteCounter % LOG_PRUNE_EVERY == 0) dao.pruneLogs(MAX_LOG_ROWS)
+        // Prune on first write per process and every LOG_PRUNE_EVERY writes thereafter so frequent
+        // process restarts cannot allow block_logs to grow without bound.
+        if (logWriteCounter.incrementAndGet() % LOG_PRUNE_EVERY == 1) {
+            dao.pruneLogs(MAX_LOG_ROWS)
+        }
+    }
+
+    override suspend fun clearRecentLogDetails() {
+        dao.redactLogDetails()
     }
 
     override suspend fun clearLogs() {

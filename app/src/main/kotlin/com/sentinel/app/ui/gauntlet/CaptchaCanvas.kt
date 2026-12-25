@@ -49,6 +49,13 @@ fun CaptchaCanvas(
             FocusColors.Cyan,
         )
     }
+    val glyphPaint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
 
     Canvas(
         modifier = modifier
@@ -83,13 +90,7 @@ fun CaptchaCanvas(
 
         // Rotated alphanumeric glyphs
         val nativeCanvas = drawContext.canvas.nativeCanvas
-        // One Paint per frame instead of one per glyph.
-        val glyphPaint = Paint().apply {
-            isAntiAlias = true
-            textSize = size.height * 0.50f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
+        glyphPaint.textSize = size.height * 0.50f
         val slotWidth = size.width / (code.length + 1)
         val baseY = size.height * 0.64f
 

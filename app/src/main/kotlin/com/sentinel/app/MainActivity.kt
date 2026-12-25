@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         ShieldViewModel.Factory(
             settingsRepository = appContainer.settingsRepository,
             blocklistRepository = appContainer.blocklistRepository,
+            rewireRepository = appContainer.rewireRepository,
             vpnRunningFlow = BlockerRuntimeBridge.vpnRunning,
             accessibilityRunningFlow = BlockerRuntimeBridge.accessibilityRunning,
         )
@@ -81,26 +82,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val hasUsageAccess = PermissionStatusChecker.hasUsageAccess(this)
-        val hasAccessibility = PermissionStatusChecker.hasAccessibilityEnabled(this)
-        val hasDeviceAdmin = PermissionStatusChecker.hasDeviceAdmin(this)
-        val privateDns = PrivateDnsDetector.inspect(this)
-
-        if (hasAccessibility && hasDeviceAdmin) {
-            WatchdogNotifier.cancelProtectionAlert(this)
-        }
-
-        shieldViewModel.refreshPermissions(
-            SystemPermissionsStatus(
-                usageAccessGranted = hasUsageAccess,
-                accessibilityGranted = hasAccessibility,
-                vpnRunning = BlockerRuntimeBridge.vpnRunning.value,
-                deviceAdminGranted = hasDeviceAdmin,
-                privateDnsBypassActive = privateDns.bypassesLocalDnsVpn,
-                privateDnsServerHost = privateDns.serverHost,
-            ),
-        )
         lifecycleScope.launch(Dispatchers.IO) {
+            val hasUsageAccess = PermissionStatusChecker.hasUsageAccess(applicationContext)
+            val hasAccessibility = PermissionStatusChecker.hasAccessibilityEnabled(applicationContext)
+            val hasDeviceAdmin = PermissionStatusChecker.hasDeviceAdmin(applicationContext)
+            val isDeviceOwner = PermissionStatusChecker.isDeviceOwner(applicationContext)
+            val privateDns = PrivateDnsDetector.inspect(applicationContext)
+            FocusDeviceAdminReceiver.logSecurityState(applicationContext, "MainActivity.onResume")
+
+            if (hasAccessibility && hasDeviceAdmin) {
+                WatchdogNotifier.cancelProtectionAlert(applicationContext)
+            }
+
+            shieldViewModel.refreshPermissions(
+                SystemPermissionsStatus(
+                    usageAccessGranted = hasUsageAccess,
+                    accessibilityGranted = hasAccessibility,
+                    vpnRunning = BlockerRuntimeBridge.vpnRunning.value,
+                    deviceAdminGranted = hasDeviceAdmin,
+                    isDeviceOwner = isDeviceOwner,
+                    privateDnsBypassActive = privateDns.bypassesLocalDnsVpn,
+                    privateDnsServerHost = privateDns.serverHost,
+                ),
+            )
             appContainer.settingsRepository.checkpointRecoveryTimer()
             if (hasUsageAccess) {
                 val usage = DailyUsageTracker.queryTodayUsageMinutes(applicationContext)

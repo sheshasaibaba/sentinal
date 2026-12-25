@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +47,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sentinel.app.core.data.model.FocusSchedule
@@ -59,7 +66,6 @@ import com.sentinel.app.ui.blocks.BlocksViewModel
 import com.sentinel.app.ui.gauntlet.UnlockGauntletScreen
 import com.sentinel.app.ui.onboarding.CredentialsSetupScreen
 import com.sentinel.app.ui.onboarding.OnboardingFlowScreen
-import com.sentinel.app.ui.overlay.BlockedOverlayActivity
 import com.sentinel.app.ui.shield.ShieldScreen
 import com.sentinel.app.ui.shield.ShieldViewModel
 import com.sentinel.app.ui.shield.StrictModeWarningDialog
@@ -72,6 +78,7 @@ private enum class FocusTab(val label: String, val icon: ImageVector) {
 }
 
 private enum class TopDestination {
+    LOADING,
     ONBOARDING,
     CREDENTIALS_SETUP,
     GAUNTLET,
@@ -97,6 +104,19 @@ private sealed interface PendingGuardedAction {
         val packageName: String,
     ) : PendingGuardedAction {
         override val description: String = "Remove daily app timer"
+    }
+
+    data class DisableRewireMode(
+        val packageName: String,
+        val appName: String,
+    ) : PendingGuardedAction {
+        override val description: String = "Disable Rewire Mode for $appName"
+    }
+
+    data class DisableRewireDomain(
+        val domain: String,
+    ) : PendingGuardedAction {
+        override val description: String = "Disable Rewire Mode for $domain"
     }
 
     data class DeleteBlockedTarget(
@@ -126,6 +146,10 @@ private sealed interface PendingGuardedAction {
     data object DisableBlockUnsupportedBrowsers : PendingGuardedAction {
         override val description: String = "Disable unsupported browser blocking"
     }
+
+    data object DisableAdultContentBlock : PendingGuardedAction {
+        override val description: String = "Turn off adult content blocking"
+    }
 }
 
 @Composable
@@ -140,28 +164,50 @@ fun FocusShieldNavHost(
 ) {
     val shieldState by shieldViewModel.uiState.collectAsStateWithLifecycle()
 
-    val appsViewModel: AppsViewModel = viewModel(
-        factory = AppsViewModel.Factory(
+    val appsFactory = remember(container) {
+        AppsViewModel.Factory(
             blocklistRepository = container.blocklistRepository,
+            rewireRepository = container.rewireRepository,
             settingsRepository = container.settingsRepository,
             installedAppsProvider = container.installedAppsProvider,
-        ),
-    )
-    val blocksViewModel: BlocksViewModel = viewModel(
-        factory = BlocksViewModel.Factory(
+        )
+    }
+    val blocksFactory = remember(container) {
+        BlocksViewModel.Factory(
             appContext = container.appContext,
             blocklistRepository = container.blocklistRepository,
+            rewireRepository = container.rewireRepository,
             settingsRepository = container.settingsRepository,
-        ),
-    )
+        )
+    }
+    val appsViewModel: AppsViewModel = viewModel(factory = appsFactory)
+    val blocksViewModel: BlocksViewModel = viewModel(factory = blocksFactory)
 
     val appsState by appsViewModel.uiState.collectAsStateWithLifecycle()
     val blocksState by blocksViewModel.uiState.collectAsStateWithLifecycle()
 
+    // Refresh installed apps & browsers whenever returning to Sentinel (e.g. after Play Store install).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumedOnce by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (resumedOnce) {
+                    appsViewModel.refreshInstalledApps(forceRefresh = true)
+                    blocksViewModel.refreshInstalledBrowsers()
+                } else {
+                    resumedOnce = true
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var activeTab by rememberSaveable { mutableStateOf(FocusTab.SHIELD) }
-    var showFullScreenCredentialsSetup by remember { mutableStateOf(false) }
-    var isRecoveryCredentialReset by remember { mutableStateOf(false) }
-    var showPostCredentialsStrictWarning by remember { mutableStateOf(false) }
+    var showFullScreenCredentialsSetup by rememberSaveable { mutableStateOf(false) }
+    var isRecoveryCredentialReset by rememberSaveable { mutableStateOf(false) }
+    var showPostCredentialsStrictWarning by rememberSaveable { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<PendingGuardedAction?>(null) }
 
     if (showPostCredentialsStrictWarning) {
@@ -175,6 +221,7 @@ fun FocusShieldNavHost(
     }
 
     val destination = when {
+        !shieldState.isSettingsLoaded -> TopDestination.LOADING
         !shieldState.settings.onboardingCompleted -> TopDestination.ONBOARDING
         showFullScreenCredentialsSetup -> TopDestination.CREDENTIALS_SETUP
         pendingAction != null -> TopDestination.GAUNTLET
@@ -199,6 +246,14 @@ fun FocusShieldNavHost(
         label = "root_screen_transition",
     ) { screen ->
         when (screen) {
+            TopDestination.LOADING -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(FocusColors.Canvas),
+                )
+            }
+
             TopDestination.ONBOARDING -> {
                 OnboardingFlowScreen(
                     onComplete = { password, pattern, recoveryKey, includeSudoku ->
@@ -239,7 +294,10 @@ fun FocusShieldNavHost(
                     verifyPassword = shieldState.settings::verifyPassword,
                     verifyPattern = shieldState.settings::verifyPattern,
                     persistedLockedUntilElapsedMs = shieldState.settings.effectiveGauntletLockoutUntil(),
-                    onLockoutTriggered = shieldViewModel::recordGauntletLockout,
+                    onFailedAttempt = { maxAttempts, lockoutMs ->
+                        shieldViewModel.recordGauntletFailedAttempt(maxAttempts, lockoutMs)
+                    },
+                    onCredentialVerified = shieldViewModel::resetGauntletFailedAttempts,
                     hasRecoveryKeyConfigured = shieldState.settings.hasRecoveryKeyConfigured,
                     recoveryTimer = shieldState.settings.recoveryTimer,
                     verifyRecoveryKey = shieldState.settings::verifyRecoveryKey,
@@ -270,6 +328,12 @@ fun FocusShieldNavHost(
                             is PendingGuardedAction.DeleteAppTimer -> {
                                 appsViewModel.removeAppLimit(activeGuardedAction.packageName)
                             }
+                            is PendingGuardedAction.DisableRewireMode -> {
+                                appsViewModel.disableRewireMode(activeGuardedAction.packageName)
+                            }
+                            is PendingGuardedAction.DisableRewireDomain -> {
+                                blocksViewModel.disableRewireForDomain(activeGuardedAction.domain)
+                            }
                             is PendingGuardedAction.DeleteBlockedTarget -> {
                                 blocksViewModel.deleteTarget(activeGuardedAction.id)
                             }
@@ -285,6 +349,9 @@ fun FocusShieldNavHost(
                             }
                             PendingGuardedAction.DisableBlockUnsupportedBrowsers -> {
                                 blocksViewModel.setBlockUnsupportedBrowsers(false)
+                            }
+                            PendingGuardedAction.DisableAdultContentBlock -> {
+                                blocksViewModel.setAdultContentBlockEnabled(false)
                             }
                         }
                         pendingAction = null
@@ -329,14 +396,28 @@ fun FocusShieldNavHost(
                                             appsViewModel.removeAppLimit(pkg)
                                         }
                                     },
+                                    onEnableRewire = { pkg, name ->
+                                        appsViewModel.enableRewireMode(pkg, name)
+                                    },
+                                    onDisableRewire = { pkg, name, requiresGauntlet ->
+                                        if (requiresGauntlet) {
+                                            pendingAction = PendingGuardedAction.DisableRewireMode(pkg, name)
+                                        } else {
+                                            appsViewModel.disableRewireMode(pkg)
+                                        }
+                                    },
+                                    loadAppIcon = appsViewModel::loadAppIcon,
                                 )
 
                                 FocusTab.BLOCKS -> BlocksScreen(
                                     uiState = blocksState,
-                                    installedApps = appsState.apps.map { it.app.packageName to it.app.appName },
+                                    installedApps = remember(appsState.apps) {
+                                        appsState.apps.map { it.app.packageName to it.app.appName }
+                                    },
                                     onAddUninstalledApp = blocksViewModel::addUninstalledApp,
                                     onAddPopularAppsBatch = blocksViewModel::addUninstalledAppsBatch,
                                     onAddWebsite = blocksViewModel::addWebsite,
+                                    onClearFeedback = blocksViewModel::clearFeedback,
                                     onRequestDeleteTarget = { target, requiresGauntlet ->
                                         if (requiresGauntlet) {
                                             pendingAction = PendingGuardedAction.DeleteBlockedTarget(target.id, target.value)
@@ -357,6 +438,22 @@ fun FocusShieldNavHost(
                                             pendingAction = PendingGuardedAction.DisableBlockUnsupportedBrowsers
                                         } else {
                                             blocksViewModel.setBlockUnsupportedBrowsers(enable)
+                                        }
+                                    },
+                                    onToggleAdultContentBlock = { enable, requiresGauntlet ->
+                                        if (!enable && requiresGauntlet) {
+                                            pendingAction = PendingGuardedAction.DisableAdultContentBlock
+                                        } else {
+                                            blocksViewModel.setAdultContentBlockEnabled(enable)
+                                        }
+                                    },
+                                    onToggleRewireDomain = { domain, enable, requiresGauntlet ->
+                                        if (!enable && requiresGauntlet) {
+                                            pendingAction = PendingGuardedAction.DisableRewireDomain(domain)
+                                        } else if (enable) {
+                                            blocksViewModel.enableRewireForDomain(domain)
+                                        } else {
+                                            blocksViewModel.disableRewireForDomain(domain)
                                         }
                                     },
                                 )
@@ -391,13 +488,14 @@ fun FocusShieldNavHost(
                                         }
                                     },
                                     onOpenNetworkDnsSettings = onOpenNetworkDnsSettings,
-                                    onTestShield = {
-                                        BlockedOverlayActivity.launch(
-                                            context = container.appContext,
-                                            blockedTarget = "Test Block",
-                                            reason = "Sentinel is working and ready to block distractions.",
-                                        )
+                                    onTogglePublicDnsFallback = shieldViewModel::setAllowPublicDnsFallback,
+                                    onStartStorageRecoveryTimer = shieldViewModel::startRecoveryTimer,
+                                    onCompleteStorageRecoveryReset = {
+                                        isRecoveryCredentialReset = true
+                                        showFullScreenCredentialsSetup = true
                                     },
+                                    onClearRecentBlocks = shieldViewModel::clearRecentBlockDetails,
+                                    onOpenRewireApps = { activeTab = FocusTab.APPS },
                                 )
                             }
                         }
@@ -463,13 +561,14 @@ private fun FloatingBottomBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(bg)
-                    .clickable { onSelectTab(tab) }
+                    .semantics { this.selected = selected }
+                    .clickable(role = Role.Tab) { onSelectTab(tab) }
                     .padding(vertical = 8.dp)
                     .testTag("tab_${tab.name.lowercase()}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(imageVector = tab.icon, contentDescription = tab.label, tint = tint)
+                Icon(imageVector = tab.icon, contentDescription = null, tint = tint)
                 Text(
                     text = tab.label,
                     style = MaterialTheme.typography.labelSmall,

@@ -1,20 +1,26 @@
 package com.sentinel.app.ui.apps
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.sentinel.app.core.data.model.AppLimit
 import com.sentinel.app.core.data.repository.BlocklistRepository
+import com.sentinel.app.core.data.repository.RewireRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
+import com.sentinel.app.core.data.rewire.RewireSchedule
 import com.sentinel.app.util.InstalledAppInfo
 import com.sentinel.app.util.InstalledAppsProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class AppTimerChangePolicy {
     ALLOW_DIRECT,
@@ -48,6 +54,7 @@ fun evaluateAppTimerChange(
 data class AppRowItem(
     val app: InstalledAppInfo,
     val limit: AppLimit?,
+    val rewireSchedule: RewireSchedule? = null,
 )
 
 @Immutable
@@ -60,6 +67,7 @@ data class AppsUiState(
 
 class AppsViewModel(
     private val blocklistRepository: BlocklistRepository,
+    private val rewireRepository: RewireRepository,
     settingsRepository: SettingsRepository,
     private val installedAppsProvider: InstalledAppsProvider,
 ) : ViewModel() {
@@ -73,19 +81,37 @@ class AppsViewModel(
         loadingFlow,
         installedAppsFlow,
         blocklistRepository.observeAppLimits(),
+        rewireRepository.enabledSchedules,
         settingsRepository.settings,
-    ) { query, isLoading, installed, limits, settings ->
+    ) { values ->
+        val query = values[0] as String
+        val isLoading = values[1] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val installed = values[2] as List<InstalledAppInfo>
+        @Suppress("UNCHECKED_CAST")
+        val limits = values[3] as List<AppLimit>
+        @Suppress("UNCHECKED_CAST")
+        val rewireSchedules = values[4] as List<RewireSchedule>
+        val settings = values[5] as com.sentinel.app.core.data.model.FocusShieldSettings
+
         val limitsByPkg = limits.associateBy { it.packageName }
+        val rewireByPkg = rewireSchedules.mapNotNull { s -> s.packageName?.let { it to s } }.toMap()
         val filtered = installed
             .filter { app ->
                 query.isBlank() ||
                     app.appName.contains(query, ignoreCase = true) ||
                     app.packageName.contains(query, ignoreCase = true)
             }
-            .map { app -> AppRowItem(app = app, limit = limitsByPkg[app.packageName]) }
+            .map { app ->
+                AppRowItem(
+                    app = app,
+                    limit = limitsByPkg[app.packageName],
+                    rewireSchedule = rewireByPkg[app.packageName],
+                )
+            }
             .sortedWith(
-                compareByDescending<AppRowItem> { it.limit != null }
-                    .thenBy { it.app.appName.lowercase() },
+                compareByDescending<AppRowItem> { it.rewireSchedule != null || it.limit != null }
+                    .thenBy { it.app.appName.lowercase(Locale.ROOT) },
             )
 
         AppsUiState(
@@ -94,18 +120,27 @@ class AppsViewModel(
             apps = filtered,
             isStrictLockEnabled = settings.isEffectiveStrictLockActive(),
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = AppsUiState(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = AppsUiState(),
+        )
 
     init {
+        refreshInstalledApps(forceRefresh = false)
+    }
+
+    fun refreshInstalledApps(forceRefresh: Boolean = true) {
         viewModelScope.launch {
-            installedAppsFlow.value = installedAppsProvider.loadLaunchableApps()
+            installedAppsFlow.value = installedAppsProvider.loadLaunchableApps(forceRefresh = forceRefresh)
             loadingFlow.value = false
         }
     }
+
+    suspend fun loadAppIcon(packageName: String): ImageBitmap? =
+        installedAppsProvider.loadAppIcon(packageName)
 
     fun updateSearchQuery(query: String) {
         searchQueryFlow.value = query
@@ -127,14 +162,32 @@ class AppsViewModel(
         }
     }
 
+    fun enableRewireMode(packageName: String, appName: String) {
+        viewModelScope.launch {
+            rewireRepository.enableForApp(packageName = packageName, displayName = appName)
+        }
+    }
+
+    fun disableRewireMode(packageName: String) {
+        viewModelScope.launch {
+            rewireRepository.disableTarget(RewireRepository.appTargetId(packageName))
+        }
+    }
+
     class Factory(
         private val blocklistRepository: BlocklistRepository,
+        private val rewireRepository: RewireRepository,
         private val settingsRepository: SettingsRepository,
         private val installedAppsProvider: InstalledAppsProvider,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return AppsViewModel(blocklistRepository, settingsRepository, installedAppsProvider) as T
+            return AppsViewModel(
+                blocklistRepository = blocklistRepository,
+                rewireRepository = rewireRepository,
+                settingsRepository = settingsRepository,
+                installedAppsProvider = installedAppsProvider,
+            ) as T
         }
     }
 }

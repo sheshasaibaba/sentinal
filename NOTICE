@@ -1,7 +1,7 @@
-FocusShield Third-Party Notices
-===============================
+Sentinel Third-Party Notices
+============================
 
-This project adapts and incorporates ideas and multi-tile sliding drag-state mechanics from:
+This project adapts and incorporates ideas and mechanics from:
 
 1. SlideGrid (15-puzzle-solver)
    Repository: https://github.com/legoninjago161514-a11y/15-puzzle-solver
@@ -35,7 +35,3 @@ This project adapts and incorporates ideas and multi-tile sliding drag-state mec
    Repository: https://github.com/vlibrovs/2048
    License: MIT License
    Copyright (c) 2022 Vladyslav Librovskyi
-
-4. Minesweeper-J-Compose (Safe-first-tap Minesweeper mechanics inspiration)
-   Repository: https://github.com/jayasuryat/minesweeper-j-compose
-   License: Apache License 2.0

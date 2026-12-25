@@ -1,8 +1,16 @@
 package com.sentinel.app.core.blocker.accessibility
 
+import com.sentinel.app.core.blocker.domain.CompiledDomainRules
 import com.sentinel.app.core.blocker.domain.DomainMatcher
 import com.sentinel.app.core.data.model.AppLimit
 import com.sentinel.app.core.data.model.BlockSource
+import java.util.Locale
+
+enum class GuardAction {
+    ALLOW,
+    BACK_AND_NOTIFY,
+    BLOCK_AND_RETURN_HOME,
+}
 
 sealed interface GuardDecision {
     data object Allow : GuardDecision
@@ -10,6 +18,7 @@ sealed interface GuardDecision {
         val source: BlockSource,
         val matchedTarget: String,
         val reason: String,
+        val action: GuardAction = GuardAction.BLOCK_AND_RETURN_HOME,
         val requireHomeAction: Boolean = false,
     ) : GuardDecision
 }
@@ -70,10 +79,22 @@ object ScreenGuardEvaluator {
     fun isTransientSystemPackage(pkg: String): Boolean =
         pkg in TRANSIENT_SYSTEM_PACKAGES || pkg.contains("inputmethod") || pkg.contains("keyboard")
 
-    fun isInspectedPackage(pkg: String, customBrowserPackages: Set<String> = emptySet()): Boolean =
-        pkg == PLAY_STORE_PACKAGE ||
-            pkg == SETTINGS_PACKAGE ||
+    val OEM_SETTINGS_PACKAGES: Set<String> = setOf(
+        "com.miui.securitycenter",
+        "com.oplus.safecenter",
+        "com.coloros.safecenter",
+        "com.iqoo.secure",
+        "com.huawei.systemmanager",
+        "com.samsung.android.lool",
+    )
+
+    fun isSettingsOrInstallerPackage(pkg: String): Boolean =
+        pkg == SETTINGS_PACKAGE ||
             pkg in PACKAGE_INSTALLER_PACKAGES ||
+            pkg in OEM_SETTINGS_PACKAGES
+
+    fun isInspectedPackage(pkg: String, customBrowserPackages: Set<String> = emptySet()): Boolean =
+        isSettingsOrInstallerPackage(pkg) ||
             pkg in BROWSER_PACKAGES ||
             isBrowserLike(pkg) ||
             isInAppBrowserHost(pkg) ||
@@ -85,8 +106,7 @@ object ScreenGuardEvaluator {
         customBrowserPackages: Set<String> = emptySet(),
     ): Boolean =
         pkg == PLAY_STORE_PACKAGE ||
-            pkg == SETTINGS_PACKAGE ||
-            pkg in PACKAGE_INSTALLER_PACKAGES ||
+            isSettingsOrInstallerPackage(pkg) ||
             pkg in BROWSER_PACKAGES ||
             isBrowserLike(pkg) ||
             pkg in customBrowserPackages
@@ -170,16 +190,6 @@ object ScreenGuardEvaluator {
 
     private val KEYWORD_SANITIZER = Regex("[^a-z0-9.]")
 
-    private val PLAY_STORE_ACTION_MARKERS = setOf(
-        "install",
-        "get",
-        "update",
-        "open",
-        "uninstall",
-        "what's new",
-        "about this app",
-    )
-
     private val SETTINGS_TAMPER_APP_MARKERS = setOf(
         "sentinel",
         "sentinel guard",
@@ -192,36 +202,41 @@ object ScreenGuardEvaluator {
         "androidblockerserious",
     )
 
-    private val SETTINGS_TAMPER_ACTION_MARKERS = setOf(
-        "force stop",
-        "uninstall",
-        "do you want to uninstall",
-        "uninstall this app",
-        "disable",
-        "clear storage",
-        "clear data",
-        "use sentinel guard",
-        "use focusshield guard",
-        "deactivate",
-        "deactivate this device admin app",
-        "disconnect vpn",
-        "forget vpn",
-        "always-on vpn",
-        "device admin",
-        "accessibility",
-    )
-
-    private val SETTINGS_TAMPER_CLASS_MARKERS = setOf(
-        "installedappdetails",
-        "deviceadminadd",
+    /** Destructive Settings sub-screens / confirmation dialogs guarded under Strict Lock. */
+    private val SENSITIVE_SETTINGS_CLASS_MARKERS = setOf(
+        "vpnsettings",
+        "appstorage",
+        "storagedashboard",
+        "usageaccessdetails",
+        "usageaccesssettings",
+        "appstateusagebridge",
         "uninstallactivity",
         "uninstalleractivity",
         "uninstallalertdialog",
         "uninstallappprogress",
-        "vpnsettings",
-        "accessibilitysettings",
+    )
+
+    private val DESTRUCTIVE_SETTINGS_DIALOG_MARKERS = setOf(
+        "if you force stop",
+        "force stop?",
+        "delete app data?",
+        "clear app data",
+        "all of this app's data will be deleted",
+        "clear storage?",
+        "disconnect vpn",
+        "forget vpn",
+        "permit usage access",
+    )
+
+    private val ACCESSIBILITY_TOGGLE_CLASS_MARKERS = setOf(
         "toggleaccessibilityservicepreferencefragment",
-        "subsettings",
+    )
+
+    private val ACCESSIBILITY_TOGGLE_ACTION_MARKERS = setOf(
+        "use sentinel",
+        "use sentinel guard",
+        "use focusshield guard",
+        "stop sentinel",
     )
 
     private val DEVICE_ADMIN_CLASS_MARKERS = setOf(
@@ -231,9 +246,18 @@ object ScreenGuardEvaluator {
 
     private val DEVICE_ADMIN_ACTION_MARKERS = setOf(
         "deactivate",
+        "deactivate & uninstall",
+        "deactivate and uninstall",
         "deactivate this device admin app",
-        "device admin",
+        "manage device admin",
+        "device admin apps",
     )
+
+    fun mentionsOurApp(visibleTexts: List<String>): Boolean =
+        visibleTexts.any { raw ->
+            val lowered = raw.trim().lowercase(Locale.ROOT)
+            lowered.isNotEmpty() && SETTINGS_TAMPER_APP_MARKERS.any { marker -> lowered.contains(marker) }
+        }
 
     fun evaluate(
         packageName: String,
@@ -247,103 +271,87 @@ object ScreenGuardEvaluator {
         customBrowserPackages: Set<String> = emptySet(),
         detectedInstalledBrowsers: Set<String> = emptySet(),
         blockUnsupportedBrowsers: Boolean = false,
+        isProtectionActive: Boolean = true,
+        isSentinelContextInSettings: Boolean = false,
+        compiledDomains: CompiledDomainRules? = null,
     ): GuardDecision {
-        // 1. Installed App Daily Timer Check (O(1) fast path, no node scan needed)
-        val appLimit = appLimitsByPackage[packageName]
-        if (appLimit != null && (appLimit.dailyLimitMinutes == 0 || appLimit.isBlocked || appLimit.remainingMinutes <= 0)) {
-            val reason = if (appLimit.dailyLimitMinutes == 0) {
-                "${appLimit.appName} is instant-blocked by Sentinel."
-            } else {
-                "You reached your ${appLimit.dailyLimitMinutes}m daily limit for ${appLimit.appName}."
-            }
-            return GuardDecision.Block(
-                source = BlockSource.APP_TIMER,
-                matchedTarget = appLimit.appName,
-                reason = reason,
-                requireHomeAction = false,
-            )
-        }
+        // Play Store is never scanned or blocked; blocked apps are caught on launch in O(1).
+        if (packageName == PLAY_STORE_PACKAGE) return GuardDecision.Allow
 
-        // 1b. Direct Foreground App Match against Blocked Apps (exact package or dot-delimited segment)
-        val loweredPkg = packageName.lowercase()
-        if (!isProtectedSystemOrBrowser(packageName, customBrowserPackages) && !isTransientSystemPackage(loweredPkg)) {
-            val pkgSegments = loweredPkg.split('.')
-            for (keyword in blockedKeywords) {
-                val clean = keyword.trim().lowercase().replace(KEYWORD_SANITIZER, "")
-                if (clean.length < 3) continue
-                val matched = if (clean.contains('.')) {
-                    loweredPkg == clean
+        if (isProtectionActive) {
+            // 1. Installed App Daily Timer Check (O(1) fast path, no node scan needed)
+            val appLimit = appLimitsByPackage[packageName]
+            if (appLimit != null && (appLimit.dailyLimitMinutes == 0 || appLimit.isBlocked || appLimit.remainingMinutes <= 0)) {
+                val reason = if (appLimit.dailyLimitMinutes == 0) {
+                    "${appLimit.appName} is blocked by Sentinel."
                 } else {
-                    loweredPkg == clean || pkgSegments.any { it == clean }
+                    "You reached your ${appLimit.dailyLimitMinutes}m daily limit for ${appLimit.appName}."
                 }
-                if (matched) {
-                    return GuardDecision.Block(
-                        source = BlockSource.ACCESSIBILITY_PLAY_STORE,
-                        matchedTarget = keyword.replaceFirstChar { it.uppercase() },
-                        reason = "\"$keyword\" is on your Sentinel block list.",
-                        requireHomeAction = false,
-                    )
+                return GuardDecision.Block(
+                    source = BlockSource.APP_TIMER,
+                    matchedTarget = appLimit.appName,
+                    reason = reason,
+                    requireHomeAction = false,
+                )
+            }
+
+            // 1b. Direct Foreground App Match against Blocked Apps (exact package or dot-delimited segment)
+            val loweredPkg = packageName.lowercase(Locale.ROOT)
+            if (!isProtectedSystemOrBrowser(packageName, customBrowserPackages) && !isTransientSystemPackage(loweredPkg)) {
+                val pkgSegments = loweredPkg.split('.')
+                for (keyword in blockedKeywords) {
+                    val clean = keyword.trim().lowercase(Locale.ROOT).replace(KEYWORD_SANITIZER, "")
+                    if (clean.length < 3) continue
+                    val matched = if (clean.contains('.')) {
+                        loweredPkg == clean
+                    } else {
+                        loweredPkg == clean || pkgSegments.any { it == clean }
+                    }
+                    if (matched) {
+                        return GuardDecision.Block(
+                            source = BlockSource.ACCESSIBILITY_PLAY_STORE,
+                            matchedTarget = keyword.replaceFirstChar { it.uppercase() },
+                            reason = "\"$keyword\" is on your Sentinel block list.",
+                            requireHomeAction = false,
+                        )
+                    }
                 }
             }
-        }
 
-        // 1c. Unsupported Browser Anti-Bypass Guard (when enabled, blocks browsers outside the monitored set)
-        if (blockUnsupportedBrowsers &&
-            packageName in detectedInstalledBrowsers &&
-            !isBrowserLike(packageName) &&
-            packageName !in customBrowserPackages
-        ) {
-            return GuardDecision.Block(
-                source = BlockSource.ACCESSIBILITY_BROWSER,
-                matchedTarget = UNSUPPORTED_BROWSER_TARGET,
-                reason = "This browser isn't in your Protected Browsers list. Add it in Sentinel → Blocks or use a supported browser.",
-                requireHomeAction = false,
-            )
+            // 1c. Unsupported Browser Anti-Bypass Guard (when enabled, blocks browsers outside the monitored set)
+            if (blockUnsupportedBrowsers &&
+                packageName in detectedInstalledBrowsers &&
+                !isBrowserLike(packageName) &&
+                packageName !in customBrowserPackages
+            ) {
+                return GuardDecision.Block(
+                    source = BlockSource.ACCESSIBILITY_BROWSER,
+                    matchedTarget = UNSUPPORTED_BROWSER_TARGET,
+                    reason = "This browser is not in your Protected Browsers list. Add it in Sentinel Blocks or use a supported browser.",
+                    requireHomeAction = false,
+                )
+            }
         }
 
         if (visibleTexts.isEmpty()) return GuardDecision.Allow
-        val loweredTexts = visibleTexts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val loweredTexts = visibleTexts.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
         if (loweredTexts.isEmpty()) return GuardDecision.Allow
 
-        return when (packageName) {
-            PLAY_STORE_PACKAGE -> evaluatePlayStore(loweredTexts, blockedKeywords)
-            SETTINGS_PACKAGE, in PACKAGE_INSTALLER_PACKAGES -> evaluateAntiTamper(
+        return when {
+            isSettingsOrInstallerPackage(packageName) -> evaluateAntiTamper(
                 packageName = packageName,
                 loweredTexts = loweredTexts,
                 isStrictAntiTamperEnforced = isStrictAntiTamperEnforced,
                 eventClassName = eventClassName,
                 isDeviceAdminGuardEnforced = isDeviceAdminGuardEnforced,
+                isSentinelContextInSettings = isSentinelContextInSettings,
             )
-            else -> if (isBrowserLike(packageName) || isInAppBrowserHost(packageName) || packageName in customBrowserPackages) {
-                evaluateBrowser(loweredTexts, blockedDomains)
-            } else {
-                GuardDecision.Allow
+            isProtectionActive &&
+                (isBrowserLike(packageName) || isInAppBrowserHost(packageName) || packageName in customBrowserPackages) -> {
+                evaluateBrowser(loweredTexts, blockedDomains, compiledDomains)
             }
+            else -> GuardDecision.Allow
         }
-    }
-
-    private fun evaluatePlayStore(
-        loweredTexts: List<String>,
-        blockedKeywords: Set<String>,
-    ): GuardDecision {
-        val hasListingContext = loweredTexts.any { text ->
-            PLAY_STORE_ACTION_MARKERS.any { marker -> text.contains(marker) }
-        }
-        if (!hasListingContext) return GuardDecision.Allow
-
-        for (keyword in blockedKeywords) {
-            val clean = keyword.trim().lowercase()
-            if (clean.length < 2) continue
-            if (loweredTexts.any { it.contains(clean) }) {
-                return GuardDecision.Block(
-                    source = BlockSource.ACCESSIBILITY_PLAY_STORE,
-                    matchedTarget = "Play Store: $keyword",
-                    reason = "Installing \"$keyword\" is blocked by Sentinel.",
-                    requireHomeAction = false,
-                )
-            }
-        }
-        return GuardDecision.Allow
     }
 
     private fun evaluateAntiTamper(
@@ -352,70 +360,98 @@ object ScreenGuardEvaluator {
         isStrictAntiTamperEnforced: Boolean,
         eventClassName: String? = null,
         isDeviceAdminGuardEnforced: Boolean = false,
+        isSentinelContextInSettings: Boolean = false,
     ): GuardDecision {
         if (!isStrictAntiTamperEnforced && !isDeviceAdminGuardEnforced) return GuardDecision.Allow
 
         val mentionsOurApp = loweredTexts.any { text ->
             SETTINGS_TAMPER_APP_MARKERS.any { marker -> text.contains(marker) }
         }
-        if (!mentionsOurApp) return GuardDecision.Allow
+        val loweredClass = eventClassName?.lowercase(Locale.ROOT).orEmpty()
 
-        val loweredClass = eventClassName?.lowercase().orEmpty()
+        // Force-stop / clear-data confirmation dialogs often omit the app name in the dialog body
+        // while still originating from Sentinel's App Info / Storage screen. Only intercept these
+        // generic dialogs when Sentinel is on screen or was the immediately preceding Settings screen
+        // so unrelated apps' Force Stop / Clear Data dialogs are never blocked.
+        val isDestructiveDialog = isStrictAntiTamperEnforced &&
+            (mentionsOurApp || isSentinelContextInSettings) &&
+            loweredTexts.any { text -> DESTRUCTIVE_SETTINGS_DIALOG_MARKERS.any { text.contains(it) } }
 
-        // Any PackageInstaller / PermissionController dialog mentioning Sentinel while Strict Lock
-        // is enforced (e.g., launcher drag-to-uninstall dialog) is blocked unconditionally,
-        // regardless of device locale or VPN state.
-        if (isStrictAntiTamperEnforced && packageName in PACKAGE_INSTALLER_PACKAGES) {
+        if (!mentionsOurApp && !isDestructiveDialog) return GuardDecision.Allow
+
+        // 1. PackageInstaller / PermissionController / OEM Security Center acting on Sentinel
+        if (isStrictAntiTamperEnforced && (packageName in PACKAGE_INSTALLER_PACKAGES || packageName in OEM_SETTINGS_PACKAGES)) {
             return GuardDecision.Block(
                 source = BlockSource.ACCESSIBILITY_SETTINGS_TAMPER,
-                matchedTarget = "Uninstall Protection",
-                reason = "Strict Anti-Tamper Lock is active. Complete the Unlock Gauntlet inside Sentinel before uninstalling.",
-                requireHomeAction = true,
+                matchedTarget = "Strict Lock",
+                reason = "Strict Lock is active. Unlock inside Sentinel first.",
+                action = GuardAction.BACK_AND_NOTIFY,
+                requireHomeAction = false,
             )
         }
 
-        // When Strict Lock is OFF but Device Admin is still active (outside the 5-min unlock window),
-        // guard specifically against deactivating Device Admin without completing the Gauntlet.
-        if (!isStrictAntiTamperEnforced && isDeviceAdminGuardEnforced) {
-            val isDeviceAdminScreen = (loweredClass.isNotEmpty() && DEVICE_ADMIN_CLASS_MARKERS.any { loweredClass.contains(it) }) ||
-                loweredTexts.any { text -> DEVICE_ADMIN_ACTION_MARKERS.any { text.contains(it) } }
-            return if (isDeviceAdminScreen) {
-                GuardDecision.Block(
-                    source = BlockSource.ACCESSIBILITY_SETTINGS_TAMPER,
-                    matchedTarget = "Device Admin Protection",
-                    reason = "Complete the Unlock Gauntlet inside Sentinel to deactivate Device Admin protection.",
-                    requireHomeAction = true,
-                )
-            } else {
-                GuardDecision.Allow
-            }
-        }
-
-        val isTamperClass = loweredClass.isNotEmpty() && SETTINGS_TAMPER_CLASS_MARKERS.any { marker ->
-            loweredClass.contains(marker)
-        }
-        val mentionsTamperControl = isTamperClass || loweredTexts.any { text ->
-            SETTINGS_TAMPER_ACTION_MARKERS.any { marker -> text.contains(marker) }
-        }
-        return if (mentionsTamperControl) {
-            GuardDecision.Block(
+        // 2. Device Admin deactivation screen (DeviceAdminAdd / "Deactivate & uninstall")
+        val isDeviceAdminScreen = (loweredClass.isNotEmpty() && DEVICE_ADMIN_CLASS_MARKERS.any { loweredClass.contains(it) }) ||
+            loweredTexts.any { text -> DEVICE_ADMIN_ACTION_MARKERS.any { text.contains(it) } }
+        if (isDeviceAdminScreen) {
+            return GuardDecision.Block(
                 source = BlockSource.ACCESSIBILITY_SETTINGS_TAMPER,
-                matchedTarget = "Settings Anti-Tamper",
-                reason = "Strict Lock is on. Finish the 9-step unlock inside Sentinel to change these settings.",
-                requireHomeAction = true,
+                matchedTarget = "Strict Lock",
+                reason = "Strict Lock is active. Unlock inside Sentinel first.",
+                action = GuardAction.BACK_AND_NOTIFY,
+                requireHomeAction = false,
             )
-        } else {
-            GuardDecision.Allow
         }
+
+        if (!isStrictAntiTamperEnforced) return GuardDecision.Allow
+
+        // 3. Accessibility service toggle screen for Sentinel
+        val isAccessibilityToggleScreen = (loweredClass.isNotEmpty() && ACCESSIBILITY_TOGGLE_CLASS_MARKERS.any { loweredClass.contains(it) }) ||
+            loweredTexts.any { text -> ACCESSIBILITY_TOGGLE_ACTION_MARKERS.any { text.contains(it) } }
+        if (isAccessibilityToggleScreen) {
+            return GuardDecision.Block(
+                source = BlockSource.ACCESSIBILITY_SETTINGS_TAMPER,
+                matchedTarget = "Strict Lock",
+                reason = "Strict Lock is active. Unlock inside Sentinel first.",
+                action = GuardAction.BACK_AND_NOTIFY,
+                requireHomeAction = false,
+            )
+        }
+
+        // 4. Destructive Settings sub-screens / confirmation dialogs (Force Stop confirm, Clear
+        // Storage / Data, VPN Disconnect / Forget, Usage Access revoke)
+        val isSensitiveSettingsSubscreen =
+            isDestructiveDialog ||
+                (loweredClass.isNotEmpty() && SENSITIVE_SETTINGS_CLASS_MARKERS.any { loweredClass.contains(it) })
+        if (isSensitiveSettingsSubscreen) {
+            return GuardDecision.Block(
+                source = BlockSource.ACCESSIBILITY_SETTINGS_TAMPER,
+                matchedTarget = "Strict Lock",
+                reason = "Strict Lock is active. Unlock inside Sentinel first.",
+                action = GuardAction.BACK_AND_NOTIFY,
+                requireHomeAction = false,
+            )
+        }
+
+        // Ordinary Sentinel App Info or unrelated Settings screens are allowed so the user is not
+        // aggressively bounced out; tapping Uninstall, Deactivate, Force Stop, Clear Storage, or
+        // VPN/Usage-Access controls hits cases 1-4 above.
+        return GuardDecision.Allow
     }
 
     private fun evaluateBrowser(
         loweredTexts: List<String>,
         blockedDomains: Set<String>,
+        compiledDomains: CompiledDomainRules? = null,
     ): GuardDecision {
         for (text in loweredTexts) {
             if (!text.contains(".") || text.contains(" ")) continue
-            if (DomainMatcher.isBlocked(text, blockedDomains)) {
+            val isMatch = if (compiledDomains != null) {
+                DomainMatcher.isBlocked(text, compiledDomains)
+            } else {
+                DomainMatcher.isBlocked(text, blockedDomains)
+            }
+            if (isMatch) {
                 val host = DomainMatcher.normalize(text)
                 return GuardDecision.Block(
                     source = BlockSource.ACCESSIBILITY_BROWSER,

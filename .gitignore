@@ -40,3 +40,4 @@ Thumbs.db
 # Local agent / tool config
 .agents/
 .gemini/
+.codegraph/

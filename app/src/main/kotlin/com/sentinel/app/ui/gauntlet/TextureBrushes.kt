@@ -7,14 +7,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
@@ -120,6 +127,34 @@ fun Modifier.materialSurface(
 
     val bevelWidth = (minOf(w, h) * 0.024f).coerceIn(1.5f, 3.5f)
     val weaveCell = (minOf(w, h) / 13f).coerceIn(4.5f, 9f)
+    val carbonWeaveBrush: ShaderBrush? = if (material == SurfaceMaterial.CARBON_WEAVE) {
+        val cellPx = weaveCell.roundToInt().coerceAtLeast(4)
+        val tileSize = cellPx * 4
+        val bmp = android.graphics.Bitmap.createBitmap(
+            tileSize,
+            tileSize,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val c = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint()
+        val colors = intArrayOf(
+            Color.Black.copy(alpha = 0.30f).toArgb(),
+            Color.White.copy(alpha = 0.055f).toArgb(),
+            Color.Black.copy(alpha = 0.14f).toArgb(),
+            Color.White.copy(alpha = 0.025f).toArgb(),
+        )
+        for (row in 0 until 4) {
+            for (col in 0 until 4) {
+                paint.color = colors[(row + col) % 4]
+                val left = (col * cellPx).toFloat()
+                val top = (row * cellPx).toFloat()
+                c.drawRect(left, top, left + cellPx, top + cellPx, paint)
+            }
+        }
+        ShaderBrush(ImageShader(bmp.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+    } else {
+        null
+    }
 
     onDrawBehind {
         clipPath(path) {
@@ -139,30 +174,8 @@ fun Modifier.materialSurface(
                 }
 
                 SurfaceMaterial.CARBON_WEAVE -> {
-                    // 2x2 diagonal twill weave: alternating horizontal & vertical sheen blocks
-                    var row = 0
-                    var y = 0f
-                    while (y < h) {
-                        var col = 0
-                        var x = 0f
-                        while (x < w) {
-                            val phase = (row + col) % 4
-                            val cellColor = when (phase) {
-                                0 -> Color.Black.copy(alpha = 0.30f)
-                                1 -> Color.White.copy(alpha = 0.055f)
-                                2 -> Color.Black.copy(alpha = 0.14f)
-                                else -> Color.White.copy(alpha = 0.025f)
-                            }
-                            drawRect(
-                                color = cellColor,
-                                topLeft = Offset(x, y),
-                                size = Size(weaveCell, weaveCell),
-                            )
-                            x += weaveCell
-                            col++
-                        }
-                        y += weaveCell
-                        row++
+                    if (carbonWeaveBrush != null) {
+                        drawRect(brush = carbonWeaveBrush)
                     }
                 }
 

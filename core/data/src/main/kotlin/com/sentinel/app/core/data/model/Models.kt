@@ -129,12 +129,27 @@ data class FocusShieldSettings(
     val recoveryTimer: RecoveryTimerState = RecoveryTimerState(),
     /** Monotonic deadline for Gauntlet brute-force lockout (immune to close/reopen & wall-clock edits). */
     val gauntletLockedUntilElapsedMs: Long = 0L,
+    /** Persisted count of consecutive failed Gauntlet credential attempts (survives cancel/rotation). */
+    val gauntletFailedAttempts: Int = 0,
     /** User-added browser or in-app-browser packages monitored for blocked websites without VPN. */
     val customBrowserPackages: Set<String> = emptySet(),
     /** When true, any detected browser not in the supported/custom list is blocked outright to prevent bypass. */
     val blockUnsupportedBrowsers: Boolean = false,
     /** Whether Mini Sudoku is included in the Unlock Gauntlet game pool (chosen during onboarding). */
     val includeSudokuInGauntlet: Boolean = false,
+    /** Blocks built-in adult content domains (930k+ sites) when opted in by the user. */
+    val isAdultContentBlockEnabled: Boolean = false,
+    /**
+     * True when DataStore detected file corruption or an unreadable storage error and entered
+     * fail-safe recovery mode instead of silently resetting security settings.
+     */
+    val storageRecoveryRequired: Boolean = false,
+    /**
+     * Opt-in flag allowing the local DNS VPN to fall back to public resolvers (Cloudflare / Google)
+     * when the active network's configured DNS servers fail or are unavailable. Disabled by default
+     * so DNS queries are never silently sent to third-party resolvers.
+     */
+    val allowPublicDnsFallback: Boolean = false,
 ) {
     val hasCredentialsConfigured: Boolean
         get() = passwordHash.isNotEmpty() && patternHash.isNotEmpty()
@@ -145,9 +160,12 @@ data class FocusShieldSettings(
     fun verifyPassword(candidate: String): Boolean =
         SecretHasher.verify(candidate, passwordHash)
 
-    fun verifyPattern(candidate: List<Int>): Boolean =
-        SecretHasher.verify(SecretHasher.patternToSecret(candidate), patternHash) ||
-            SecretHasher.verify(candidate.joinToString(","), patternHash) // legacy format
+    fun verifyPattern(candidate: List<Int>): Boolean {
+        if (SecretHasher.verify(SecretHasher.patternToSecret(candidate), patternHash)) return true
+        // Legacy comma-delimited plain-text fallback only when stored value is not yet hashed.
+        return !SecretHasher.isHashed(patternHash) &&
+            SecretHasher.verify(candidate.joinToString(","), patternHash)
+    }
 
     fun verifyRecoveryKey(candidate: String): Boolean {
         if (recoveryKeyHash.isEmpty()) return false
