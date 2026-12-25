@@ -77,7 +77,7 @@ object RecoveryTimerEngine {
             val remainingWallBudget = (MAX_TOTAL_REBOOT_WALL_CREDIT_MS - nextRebootWallUsed).coerceAtLeast(0L)
             val boundedWallCredit = wallDelta.coerceAtMost(remainingWallBudget)
             if (safeNowElapsed >= boundedWallCredit) {
-                // Pure monotonic uptime since boot — consumes zero wall-clock budget.
+                // Monotonic uptime since boot uses zero wall-clock budget.
                 safeNowElapsed
             } else {
                 nextRebootWallUsed += boundedWallCredit

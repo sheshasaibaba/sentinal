@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -36,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import com.sentinel.app.core.data.rewire.RewireState
 import kotlinx.coroutines.launch
 import com.sentinel.app.ui.theme.FocusColors
 import com.sentinel.app.ui.theme.FocusShieldTheme
+import com.sentinel.app.ui.theme.resolveIsDarkTheme
 import com.sentinel.app.ui.theme.GradientButton
 import com.sentinel.app.ui.theme.ShadcnCard
 import com.sentinel.app.ui.theme.StatusPill
@@ -86,7 +89,11 @@ class BlockedOverlayActivity : ComponentActivity() {
     private var rewireWebUrl by mutableStateOf<String?>(null)
     private var rewirePassesRemaining by mutableStateOf(0)
 
+    // Ignore transient focus loss right after launch (e.g. cold-start browser redirect trampoline).
+    private var lastLaunchElapsedMs: Long = 0L
+
     private fun applyIntent(intent: Intent?) {
+        lastLaunchElapsedMs = SystemClock.elapsedRealtime()
         intent?.getStringExtra(EXTRA_TARGET)?.let { blockedTarget = it }
         intent?.getStringExtra(EXTRA_REASON)?.let { reason = it }
         blockedBrowserPkg = intent?.getStringExtra(EXTRA_BLOCKED_BROWSER_PKG)
@@ -152,7 +159,9 @@ class BlockedOverlayActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        finish()
+        if (SystemClock.elapsedRealtime() - lastLaunchElapsedMs >= USER_LEAVE_GRACE_MS) {
+            finish()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,7 +184,16 @@ class BlockedOverlayActivity : ComponentActivity() {
             val settings by settingsRepo.settings.collectAsStateWithLifecycle(
                 initialValue = initialSettings,
             )
-            FocusShieldTheme {
+            val isDark = resolveIsDarkTheme(settings.themeMode)
+            LaunchedEffect(isDark) {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            FocusShieldTheme(themeMode = settings.themeMode) {
                 BackHandler { goHome() }
                 val activeRewireState = rewireState
                 val activeTargetId = rewireTargetId
@@ -232,6 +250,7 @@ class BlockedOverlayActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val USER_LEAVE_GRACE_MS = 1_500L
         private const val EXTRA_TARGET = "extra_blocked_target"
         private const val EXTRA_REASON = "extra_blocked_reason"
         private const val EXTRA_BLOCKED_BROWSER_PKG = "extra_blocked_browser_pkg"

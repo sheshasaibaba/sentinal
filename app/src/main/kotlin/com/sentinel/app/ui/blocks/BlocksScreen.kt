@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -28,12 +29,12 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,8 +63,6 @@ import com.sentinel.app.core.data.model.BlockedTarget
 import com.sentinel.app.core.data.repository.DefaultBlockRules
 import com.sentinel.app.core.data.repository.PopularAppPreset
 import com.sentinel.app.ui.theme.FocusColors
-import com.sentinel.app.ui.theme.GradientButton
-import com.sentinel.app.ui.theme.SectionHeader
 import com.sentinel.app.ui.theme.ShadcnCard
 import com.sentinel.app.ui.theme.StatusPill
 
@@ -91,20 +90,49 @@ fun BlocksScreen(
     onClearFeedback: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var appNameInput by remember { mutableStateOf("") }
-    var websiteInput by remember { mutableStateOf("") }
-    var adultWebsiteInput by remember { mutableStateOf("") }
-    var showAddAppBrowserDialog by remember { mutableStateOf(false) }
+    // On-demand dialogs (no always-visible text inputs cluttering the screen)
     var showPickInstalledAppDialog by remember { mutableStateOf(false) }
-    var popularAppsExpanded by rememberSaveable { mutableStateOf(false) }
-    var browsersExpanded by rememberSaveable { mutableStateOf(false) }
+    var showAddAppByNameDialog by remember { mutableStateOf(false) }
+    var showAddWebsiteDialog by remember { mutableStateOf(false) }
+    var showAddAdultSiteDialog by remember { mutableStateOf(false) }
+    var showAddAppBrowserDialog by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<PendingBlockConfirm?>(null) }
+
+    // Collapsible virtualized list trays (all collapsed by default for a clean screen)
+    var appsListExpanded by rememberSaveable { mutableStateOf(false) }
+    var websitesListExpanded by rememberSaveable { mutableStateOf(false) }
+    var browsersListExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(appsListExpanded) {
+        if (appsListExpanded) {
+            kotlinx.coroutines.delay(90L)
+            val idx = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "card_apps" }?.index
+            if (idx != null) listState.animateScrollToItem(idx)
+        }
+    }
+    LaunchedEffect(websitesListExpanded) {
+        if (websitesListExpanded) {
+            kotlinx.coroutines.delay(90L)
+            val idx = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "card_websites" }?.index
+            if (idx != null) listState.animateScrollToItem(idx)
+        }
+    }
+    LaunchedEffect(browsersListExpanded) {
+        if (browsersListExpanded) {
+            kotlinx.coroutines.delay(110L)
+            val idx = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "card_browsers" }?.index
+                ?: (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+            listState.animateScrollToItem(idx)
+        }
+    }
 
     val confirmBeforeGuardedAdd: (title: String, detail: String, confirmLabel: String, action: () -> Unit) -> Unit =
         { title, detail, confirmLabel, action ->
             pendingConfirm = PendingBlockConfirm(
                 title = title,
-                message = "$detail If Strict Lock is on, removing or turning this off later will take some time and require going through the unlock gauntlet. Are you sure?",
+                message = "$detail If Strict Lock is on, removing or turning this off later requires passing the Unlock Gauntlet. Are you sure?",
                 confirmLabel = confirmLabel,
                 onConfirm = action,
             )
@@ -117,6 +145,19 @@ fun BlocksScreen(
         }
     }
 
+    // Map each preset's canonical key to its active BlockedTarget (if currently blocked)
+    val blockedPresetTargets = remember(uiState.uninstalledApps) {
+        buildMap<String, BlockedTarget> {
+            for (target in uiState.uninstalledApps) {
+                val preset = DefaultBlockRules.findPreset(target.value)
+                if (preset != null) {
+                    put(preset.canonicalKey, target)
+                }
+            }
+        }
+    }
+
+    // --- Dialogs ---
     if (showPickInstalledAppDialog) {
         PickInstalledAppToBlockDialog(
             installedApps = installedApps,
@@ -132,6 +173,60 @@ fun BlocksScreen(
                     "Block",
                 ) {
                     onAddUninstalledApp(appName)
+                }
+            },
+        )
+    }
+
+    if (showAddAppByNameDialog) {
+        AddAppByNameDialog(
+            onDismiss = { showAddAppByNameDialog = false },
+            onSubmitAppName = { name ->
+                showAddAppByNameDialog = false
+                confirmBeforeGuardedAdd(
+                    "Block $name?",
+                    "This blocks opening $name, Play Store installs, and its website.",
+                    "Block",
+                ) {
+                    onAddUninstalledApp(name)
+                }
+            },
+        )
+    }
+
+    if (showAddWebsiteDialog) {
+        AddWebsiteDialog(
+            title = "Block a Website",
+            subtitle = "Enter a domain (e.g. reddit.com or x.com). It will be blocked in all browsers and in-app links.",
+            placeholder = "reddit.com",
+            onDismiss = { showAddWebsiteDialog = false },
+            onSubmit = { domain ->
+                showAddWebsiteDialog = false
+                confirmBeforeGuardedAdd(
+                    "Block $domain?",
+                    "This blocks $domain across your browsers and in-app links.",
+                    "Block",
+                ) {
+                    onAddWebsite(domain)
+                }
+            },
+        )
+    }
+
+    if (showAddAdultSiteDialog) {
+        AddWebsiteDialog(
+            title = "Add Adult Website",
+            subtitle = "Add an extra domain on top of the built-in 930,000+ adult website list.",
+            placeholder = "example.com",
+            onDismiss = { showAddAdultSiteDialog = false },
+            onSubmit = { domain ->
+                showAddAdultSiteDialog = false
+                confirmBeforeGuardedAdd(
+                    "Block $domain?",
+                    "This blocks $domain across your browsers and in-app links.",
+                    "Block",
+                ) {
+                    onAddWebsite(domain)
                 }
             },
         )
@@ -194,27 +289,18 @@ fun BlocksScreen(
         )
     }
 
-    // Map each preset's canonical key to its active BlockedTarget (if currently blocked)
-    val blockedPresetTargets = remember(uiState.uninstalledApps) {
-        buildMap<String, BlockedTarget> {
-            for (target in uiState.uninstalledApps) {
-                val preset = DefaultBlockRules.findPreset(target.value)
-                if (preset != null) {
-                    put(preset.canonicalKey, target)
-                }
-            }
-        }
-    }
-
+    // --- Main Screen ---
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(FocusColors.Canvas)
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 148.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 156.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        // Clean Non-Technical Header
+        item(key = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -222,13 +308,13 @@ fun BlocksScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Global Blocks",
+                        text = "Blocklist",
                         style = MaterialTheme.typography.headlineSmall,
                         color = FocusColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Block distracting apps and websites across your browsers and in-app links",
+                        text = "Block apps, websites, and web browsers",
                         style = MaterialTheme.typography.bodySmall,
                         color = FocusColors.TextSecondary,
                     )
@@ -240,132 +326,224 @@ fun BlocksScreen(
         }
 
         if (uiState.feedbackMessage != null) {
-            item {
+            item(key = "feedback") {
                 ShadcnCard(
-                    borderColor = FocusColors.Indigo.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = FocusColors.Emerald.copy(alpha = 0.55f),
                     contentPadding = PaddingValues(12.dp),
                 ) {
                     Text(
                         text = uiState.feedbackMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = FocusColors.TextPrimary,
+                        color = FocusColors.Emerald,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
         }
 
-        // Quick-Block Popular Apps (Collapsible Tray)
-        item {
-            val blockedPopularCount = blockedPresetTargets.size
-            val totalPopularCount = DefaultBlockRules.popularApps.size
+        // CARD 0: Quick Pick (standalone: adds both app and website rules at once)
+        item(key = "card_quick_pick") {
+            val unblockedSocials = remember(blockedPresetTargets) {
+                DefaultBlockRules.popularApps
+                    .filter { it.isSocialFeed && it.canonicalKey !in blockedPresetTargets }
+                    .map { it.displayName }
+            }
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
-                borderColor = FocusColors.Indigo.copy(alpha = 0.35f),
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(16.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { popularAppsExpanded = !popularAppsExpanded },
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                text = "Quick-Block Popular Apps",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "Quick Pick",
+                                style = MaterialTheme.typography.titleMedium,
                                 color = FocusColors.TextPrimary,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "One tap blocks opening, Play Store & web domains",
+                                text = "Adds both the app and its website in one tap",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = FocusColors.TextSecondary,
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            StatusPill(
-                                text = "$blockedPopularCount/$totalPopularCount",
-                                accentColor = if (blockedPopularCount > 0) FocusColors.Rose else FocusColors.TextMuted,
-                            )
-                            Icon(
-                                imageVector = if (popularAppsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = if (popularAppsExpanded) "Collapse popular apps" else "Expand popular apps",
-                                tint = FocusColors.TextSecondary,
+                        StatusPill(
+                            text = "${blockedPresetTargets.size}/${DefaultBlockRules.popularApps.size}",
+                            accentColor = if (blockedPresetTargets.isNotEmpty()) FocusColors.Rose else FocusColors.TextMuted,
+                        )
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (preset in DefaultBlockRules.popularApps) {
+                            val existing = blockedPresetTargets[preset.canonicalKey]
+                            PopularAppChip(
+                                preset = preset,
+                                isBlocked = existing != null,
+                                isStrictLockEnabled = uiState.isStrictLockEnabled,
+                                onClick = {
+                                    if (existing == null) {
+                                        confirmBeforeGuardedAdd(
+                                            "Block ${preset.displayName}?",
+                                            "This adds ${preset.displayName} to both Blocked Apps and Blocked Websites.",
+                                            "Block",
+                                        ) {
+                                            onAddUninstalledApp(preset.displayName)
+                                        }
+                                    } else {
+                                        onRequestDeleteTarget(existing, uiState.isStrictLockEnabled)
+                                    }
+                                },
                             )
                         }
                     }
 
-                    AnimatedVisibility(visible = popularAppsExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                for (preset in DefaultBlockRules.popularApps) {
-                                    val existingTarget = blockedPresetTargets[preset.canonicalKey]
-                                    val isBlocked = existingTarget != null
-                                    PopularAppChip(
-                                        preset = preset,
-                                        isBlocked = isBlocked,
-                                        isStrictLockEnabled = uiState.isStrictLockEnabled,
-                                        onClick = {
-                                            if (existingTarget == null) {
-                                                confirmBeforeGuardedAdd(
-                                                    "Block ${preset.displayName}?",
-                                                    "This blocks opening ${preset.displayName}, installing it, and visiting its website.",
-                                                    "Block",
-                                                ) {
-                                                    onAddUninstalledApp(preset.displayName)
-                                                }
-                                            } else {
-                                                onRequestDeleteTarget(existingTarget, uiState.isStrictLockEnabled)
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-
-                            val unblockedSocials = remember(blockedPresetTargets) {
-                                DefaultBlockRules.popularApps
-                                    .filter { it.isSocialFeed && it.canonicalKey !in blockedPresetTargets }
-                                    .map { it.displayName }
-                            }
-                            if (unblockedSocials.isNotEmpty()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        confirmBeforeGuardedAdd(
-                                            "Block ${unblockedSocials.size} social apps?",
-                                            "This blocks opening, installing, and visiting ${unblockedSocials.joinToString(", ")}.",
-                                            "Block all",
-                                        ) {
-                                            onAddPopularAppsBatch(unblockedSocials)
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, FocusColors.Rose.copy(alpha = 0.55f)),
+                    if (unblockedSocials.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                confirmBeforeGuardedAdd(
+                                    "Block ${unblockedSocials.size} social apps?",
+                                    "This adds ${unblockedSocials.joinToString(", ")} to both Blocked Apps and Blocked Websites.",
+                                    "Block all",
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Shield,
-                                        contentDescription = null,
-                                        tint = FocusColors.Rose,
-                                        modifier = Modifier
-                                            .padding(end = 6.dp)
-                                            .size(16.dp),
-                                    )
-                                    Text(
-                                        text = "Block All Major Social Feeds (${unblockedSocials.size})",
-                                        color = FocusColors.Rose,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                                    onAddPopularAppsBatch(unblockedSocials)
                                 }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FocusColors.Rose.copy(alpha = 0.55f)),
+                        ) {
+                            Text(
+                                text = "Block All Social Feeds (${unblockedSocials.size})",
+                                color = FocusColors.Rose,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // CARD 1: Blocked Apps
+        item(key = "card_apps") {
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Blocked Apps",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Blocks app launch, Play Store installs & web versions",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        StatusPill(
+                            text = "${uiState.uninstalledApps.size} blocked",
+                            accentColor = if (uiState.uninstalledApps.isNotEmpty()) FocusColors.Rose else FocusColors.TextMuted,
+                        )
+                    }
+
+                    // Two clean on-demand action buttons (no constant text box)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (installedApps.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { showPickInstalledAppDialog = true },
+                                modifier = Modifier.weight(1f).height(44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    tint = FocusColors.Indigo,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text(
+                                    text = "Pick App",
+                                    color = FocusColors.Indigo,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showAddAppByNameDialog = true },
+                            modifier = Modifier.weight(1f).height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FocusColors.HairlineBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                tint = FocusColors.TextPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(
+                                text = "Add by Name",
+                                color = FocusColors.TextPrimary,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    // Virtualized collapsible tray for blocked apps list
+                    CollapsibleListTrayHeader(
+                        label = if (uiState.uninstalledApps.isEmpty()) {
+                            "No apps blocked yet"
+                        } else {
+                            "Blocked Apps (${uiState.uninstalledApps.size})"
+                        },
+                        expanded = appsListExpanded,
+                        enabled = uiState.uninstalledApps.isNotEmpty(),
+                        onClick = { appsListExpanded = !appsListExpanded },
+                    )
+
+                    AnimatedVisibility(visible = appsListExpanded && uiState.uninstalledApps.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(uiState.uninstalledApps, key = { "app_${it.id}" }) { target ->
+                                val derived = remember(target.value) {
+                                    DefaultBlockRules.deriveDomainsForAppName(target.value).take(2).joinToString(", ")
+                                }
+                                BlockedTargetRow(
+                                    title = target.value,
+                                    subtitle = if (derived.isNotBlank()) "App + Play Store + $derived" else "App + Play Store",
+                                    isStrictLockEnabled = uiState.isStrictLockEnabled,
+                                    onDelete = { onRequestDeleteTarget(target, uiState.isStrictLockEnabled) },
+                                )
                             }
                         }
                     }
@@ -373,362 +551,207 @@ fun BlocksScreen(
             }
         }
 
-        // Section A: Blocked Apps (Play Store, App Launch & Web)
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(
-                title = "Blocked Apps",
-                subtitle = "Blocks opening, Play Store installation & web domains everywhere",
-                trailing = {
-                    StatusPill(text = "${uiState.uninstalledApps.size} blocked", accentColor = FocusColors.Rose)
-                },
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = appNameInput,
-                        onValueChange = { appNameInput = it },
-                        placeholder = { Text("Custom app name (e.g. Threads)", color = FocusColors.TextMuted) },
-                        leadingIcon = {
-                            Icon(Icons.Default.Shop, contentDescription = null, tint = FocusColors.Indigo)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = FocusColors.SurfaceCard,
-                            unfocusedContainerColor = FocusColors.SurfaceCard,
-                            focusedBorderColor = FocusColors.Indigo,
-                            unfocusedBorderColor = FocusColors.HairlineBorder,
-                            focusedTextColor = FocusColors.TextPrimary,
-                            unfocusedTextColor = FocusColors.TextPrimary,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    GradientButton(
-                        onClick = {
-                            val trimmed = appNameInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                confirmBeforeGuardedAdd(
-                                    "Block $trimmed?",
-                                    "This blocks opening $trimmed and its website.",
-                                    "Block",
-                                ) {
-                                    onAddUninstalledApp(trimmed)
-                                    appNameInput = ""
-                                }
-                            }
-                        },
+        // CARD 2: Blocked Websites
+        item(key = "card_websites") {
+            ShadcnCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add app block")
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Blocked Websites",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Blocked in all browsers & in-app links (tap Rewire to unwind)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        StatusPill(
+                            text = "${uiState.websites.size} blocked",
+                            accentColor = if (uiState.websites.isNotEmpty()) FocusColors.Rose else FocusColors.TextMuted,
+                        )
                     }
-                }
 
-                if (installedApps.isNotEmpty()) {
                     OutlinedButton(
-                        onClick = { showPickInstalledAppDialog = true },
+                        onClick = { showAddWebsiteDialog = true },
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.6f)),
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Apps,
+                            imageVector = Icons.Default.Add,
                             contentDescription = null,
                             tint = FocusColors.Indigo,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
-                            text = "Select an Installed App to Ban",
+                            text = "Add Website",
                             color = FocusColors.Indigo,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
+                    }
+
+                    CollapsibleListTrayHeader(
+                        label = if (uiState.websites.isEmpty()) {
+                            "No websites blocked yet"
+                        } else {
+                            "Blocked Websites (${uiState.websites.size})"
+                        },
+                        expanded = websitesListExpanded,
+                        enabled = uiState.websites.isNotEmpty(),
+                        onClick = { websitesListExpanded = !websitesListExpanded },
+                    )
+
+                    AnimatedVisibility(visible = websitesListExpanded && uiState.websites.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(uiState.websites, key = { "site_${it.id}" }) { target ->
+                                val rewirePhase = uiState.rewireDomainPhases[target.value.trim().lowercase()]
+                                BlockedTargetRow(
+                                    title = target.value,
+                                    subtitle = if (rewirePhase != null) {
+                                        "Rewire Mode (Phase $rewirePhase/4)"
+                                    } else {
+                                        "All browsers & in-app links"
+                                    },
+                                    isStrictLockEnabled = uiState.isStrictLockEnabled,
+                                    rewirePhase = rewirePhase,
+                                    onToggleRewire = {
+                                        val enabling = rewirePhase == null
+                                        if (enabling) {
+                                            confirmBeforeGuardedAdd(
+                                                "Turn on Rewire Mode for ${target.value}?",
+                                                "This starts a 4-phase unwind for ${target.value}.",
+                                                "Turn on",
+                                            ) {
+                                                onToggleRewireDomain(target.value, true, false)
+                                            }
+                                        } else {
+                                            onToggleRewireDomain(
+                                                target.value,
+                                                false,
+                                                uiState.isStrictLockEnabled,
+                                            )
+                                        }
+                                    },
+                                    onDelete = { onRequestDeleteTarget(target, uiState.isStrictLockEnabled) },
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (uiState.uninstalledApps.isEmpty()) {
-            item {
-                ShadcnCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "No apps blocked yet. Tap any popular app above or enter a custom name.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FocusColors.TextMuted,
-                    )
-                }
-            }
-        } else {
-            items(uiState.uninstalledApps, key = { "app_${it.id}" }) { target ->
-                val derived = remember(target.value) {
-                    DefaultBlockRules.deriveDomainsForAppName(target.value).take(3).joinToString(", ")
-                }
-                BlockedTargetRow(
-                    title = target.value,
-                    subtitle = "App + Play Store + $derived",
-                    isStrictLockEnabled = uiState.isStrictLockEnabled,
-                    onDelete = { onRequestDeleteTarget(target, uiState.isStrictLockEnabled) },
-                )
-            }
-        }
-
-        // Section B: Websites (All Browsers + Custom Tabs)
-        item {
-            Spacer(modifier = Modifier.height(8.dp))
-            SectionHeader(
-                title = "Websites (All Browsers)",
-                subtitle = "Blocked in your browsers, in-app links, and the optional website blocker",
-                trailing = {
-                    StatusPill(text = "${uiState.websites.size} blocked", accentColor = FocusColors.Rose)
-                },
-            )
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = websiteInput,
-                    onValueChange = { websiteInput = it },
-                    placeholder = { Text("Domain (e.g. reddit.com, x.com)", color = FocusColors.TextMuted) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Language, contentDescription = null, tint = FocusColors.Violet)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = FocusColors.SurfaceCard,
-                        unfocusedContainerColor = FocusColors.SurfaceCard,
-                        focusedBorderColor = FocusColors.Indigo,
-                        unfocusedBorderColor = FocusColors.HairlineBorder,
-                        focusedTextColor = FocusColors.TextPrimary,
-                        unfocusedTextColor = FocusColors.TextPrimary,
-                    ),
-                    modifier = Modifier.weight(1f),
-                )
-                GradientButton(
-                    onClick = {
-                        val trimmed = websiteInput.trim()
-                        if (trimmed.isNotEmpty()) {
-                            confirmBeforeGuardedAdd(
-                                "Block $trimmed?",
-                                "This blocks $trimmed across your browsers and in-app links.",
-                                "Block",
-                            ) {
-                                onAddWebsite(trimmed)
-                                websiteInput = ""
-                            }
-                        }
-                    },
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add website block")
-                }
-            }
-        }
-
-        if (uiState.websites.isEmpty()) {
-            item {
-                ShadcnCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "No websites blocked yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FocusColors.TextMuted,
-                    )
-                }
-            }
-        } else {
-            items(uiState.websites, key = { "site_${it.id}" }) { target ->
-                val rewirePhase = uiState.rewireDomainPhases[target.value.trim().lowercase()]
-                BlockedTargetRow(
-                    title = target.value,
-                    subtitle = if (rewirePhase != null) {
-                        "Rewire Mode (Phase $rewirePhase/4) · Gradual web unwind"
-                    } else {
-                        "Blocked across Chrome, Firefox, Brave, Edge, Custom Tabs & monitored browsers"
-                    },
-                    isStrictLockEnabled = uiState.isStrictLockEnabled,
-                    rewirePhase = rewirePhase,
-                    onToggleRewire = {
-                        val enabling = rewirePhase == null
-                        onToggleRewireDomain(
-                            target.value,
-                            enabling,
-                            !enabling && uiState.isStrictLockEnabled,
-                        )
-                    },
-                    onDelete = { onRequestDeleteTarget(target, uiState.isStrictLockEnabled) },
-                )
-            }
-        }
-
-        // Section 2b: Adult Content Subsection (Blocked by Default)
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            SectionHeader(
-                title = "Adult content",
-                subtitle = "Built-in list covering over 930,000 adult websites",
-            )
-        }
-
-        item {
+        // CARD 3: Adult Content (Standalone Card)
+        item(key = "card_adult") {
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
                 borderColor = if (uiState.isAdultContentBlockEnabled) {
-                    FocusColors.Rose.copy(alpha = 0.55f)
+                    FocusColors.Rose.copy(alpha = 0.5f)
                 } else {
                     FocusColors.HairlineBorder
                 },
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(16.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Block,
-                        contentDescription = null,
-                        tint = if (uiState.isAdultContentBlockEnabled) FocusColors.Rose else FocusColors.TextMuted,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Block adult websites",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FocusColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Off by default. Blocks over 930,000 adult websites and subdomains when turned on.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.isAdultContentBlockEnabled,
-                        onCheckedChange = { enable ->
-                            if (enable) {
-                                confirmBeforeGuardedAdd(
-                                    "Turn on adult website blocking?",
-                                    "This blocks over 930,000 adult websites.",
-                                    "Turn on",
-                                ) {
-                                    onToggleAdultContentBlock(true, false)
-                                }
-                            } else {
-                                onToggleAdultContentBlock(false, uiState.isStrictLockEnabled)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = FocusColors.Rose,
-                            uncheckedThumbColor = FocusColors.TextSecondary,
-                            uncheckedTrackColor = FocusColors.HairlineBorder,
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = adultWebsiteInput,
-                        onValueChange = { adultWebsiteInput = it },
-                        placeholder = {
-                            Text("Add another adult site (e.g. site.com)", color = FocusColors.TextMuted)
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = FocusColors.Rose,
-                            unfocusedBorderColor = FocusColors.HairlineBorder,
-                            focusedTextColor = FocusColors.TextPrimary,
-                            unfocusedTextColor = FocusColors.TextPrimary,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                    GradientButton(
-                        onClick = {
-                            val trimmed = adultWebsiteInput.trim()
-                            if (trimmed.isNotEmpty()) {
-                                confirmBeforeGuardedAdd(
-                                    "Block $trimmed?",
-                                    "This blocks $trimmed across your browsers and in-app links.",
-                                    "Block",
-                                ) {
-                                    onAddWebsite(trimmed)
-                                    adultWebsiteInput = ""
-                                }
-                            }
-                        },
-                        modifier = Modifier.height(52.dp),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Add adult site")
-                    }
-                }
-            }
-        }
-
-        // Section 3: Protected Browsers (Collapsible Tray)
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            ShadcnCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(14.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { browsersExpanded = !browsersExpanded },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = "Protected Browsers",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FocusColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Works without VPN · ${uiState.detectedBrowsers.size} detected",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        StatusPill(
-                            text = if (uiState.blockUnsupportedBrowsers) "Strict" else "${uiState.detectedBrowsers.size}",
-                            accentColor = if (uiState.blockUnsupportedBrowsers) FocusColors.Emerald else FocusColors.Indigo,
-                        )
                         Icon(
-                            imageVector = if (browsersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (browsersExpanded) "Collapse browsers" else "Expand browsers",
-                            tint = FocusColors.TextSecondary,
+                            imageVector = Icons.Default.Block,
+                            contentDescription = null,
+                            tint = if (uiState.isAdultContentBlockEnabled) FocusColors.Rose else FocusColors.TextMuted,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Adult Content Filter",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Built-in list blocking 930,000+ adult websites",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.isAdultContentBlockEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    confirmBeforeGuardedAdd(
+                                        "Turn on Adult Content Filter?",
+                                        "This blocks 930,000+ adult websites across your browsers.",
+                                        "Turn on",
+                                    ) {
+                                        onToggleAdultContentBlock(true, false)
+                                    }
+                                } else {
+                                    onToggleAdultContentBlock(false, uiState.isStrictLockEnabled)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = FocusColors.Rose,
+                                uncheckedThumbColor = FocusColors.TextSecondary,
+                                uncheckedTrackColor = FocusColors.HairlineBorder,
+                            ),
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { showAddAdultSiteDialog = true },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, FocusColors.HairlineBorder),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = FocusColors.TextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = "Add Extra Adult Site",
+                            color = FocusColors.TextPrimary,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
         }
 
-        if (browsersExpanded) {
+        // CARD 4: Protected Browsers (Standalone Card with Collapsible Browser List Tray)
+        item(key = "card_browsers") {
+            val detectedPkgSet = remember(uiState.detectedBrowsers) {
+                uiState.detectedBrowsers.map { it.packageName }.toSet()
+            }
+            val extraMonitoredPkgs = remember(uiState.customBrowserPackages, detectedPkgSet) {
+                uiState.customBrowserPackages.filter { it !in detectedPkgSet }.sorted()
+            }
+            val totalBrowsersCount = uiState.detectedBrowsers.size + extraMonitoredPkgs.size
 
-        item {
             ShadcnCard(
                 modifier = Modifier.fillMaxWidth(),
                 borderColor = if (uiState.blockUnsupportedBrowsers) {
@@ -736,206 +759,336 @@ fun BlocksScreen(
                 } else {
                     FocusColors.HairlineBorder
                 },
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(16.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Shield,
-                        contentDescription = null,
-                        tint = if (uiState.blockUnsupportedBrowsers) FocusColors.Emerald else FocusColors.Indigo,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Block Unsupported Browsers",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FocusColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Automatically block any newly installed or unlisted browser to prevent bypasses",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.blockUnsupportedBrowsers,
-                        onCheckedChange = { enable ->
-                            if (enable) {
-                                confirmBeforeGuardedAdd(
-                                    "Block unsupported browsers?",
-                                    "Any unlisted or newly installed browser will be blocked.",
-                                    "Turn on",
-                                ) {
-                                    onToggleBlockUnsupportedBrowsers(true, false)
-                                }
-                            } else {
-                                onToggleBlockUnsupportedBrowsers(false, uiState.isStrictLockEnabled)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = FocusColors.Emerald,
-                            uncheckedThumbColor = FocusColors.TextSecondary,
-                            uncheckedTrackColor = FocusColors.HairlineBorder,
-                        ),
-                    )
-                }
-            }
-        }
-
-        items(uiState.detectedBrowsers, key = { "browser_${it.packageName}" }) { browser ->
-            val isCustomMonitored = browser.packageName in uiState.customBrowserPackages
-            val isProtected = browser.isBuiltInSupported || isCustomMonitored
-            ShadcnCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = null,
-                        tint = if (isProtected) FocusColors.Emerald else FocusColors.Amber,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = browser.appName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FocusColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = when {
-                                browser.isBuiltInSupported -> "Built-in URL bar & Safe-Tab protection"
-                                isCustomMonitored -> "Custom monitored browser (no VPN needed)"
-                                else -> "Unlisted browser. Tap Monitor to guard it."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
-                    }
-                    when {
-                        browser.isBuiltInSupported -> {
-                            StatusPill(text = "Protected", accentColor = FocusColors.Emerald)
-                        }
-                        isCustomMonitored -> {
-                            StatusPill(text = "Monitored", accentColor = FocusColors.Emerald)
-                            IconButton(
-                                onClick = {
-                                    onRequestRemoveCustomBrowser(
-                                        browser.packageName,
-                                        browser.appName,
-                                        uiState.isStrictLockEnabled,
-                                    )
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = if (uiState.isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
-                                    contentDescription = "Remove monitored browser",
-                                    tint = if (uiState.isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
-                                )
-                            }
-                        }
-                        else -> {
-                            OutlinedButton(
-                                onClick = { onAddCustomBrowser(browser.packageName, browser.appName) },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.65f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = "+ Monitor",
-                                    color = FocusColors.Indigo,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Custom-monitored apps that weren't auto-detected as standalone browsers (e.g. in-app WebView hosts)
-        val detectedPkgSet = uiState.detectedBrowsers.map { it.packageName }.toSet()
-        val extraMonitoredPkgs = uiState.customBrowserPackages.filter { it !in detectedPkgSet }.sorted()
-        items(extraMonitoredPkgs, key = { "extra_browser_$it" }) { pkg ->
-            val label = installedApps.firstOrNull { it.first == pkg }?.second ?: pkg
-            ShadcnCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = null,
-                        tint = FocusColors.Emerald,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = FocusColors.TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Custom monitored app (in-app browser URL guard)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = FocusColors.TextSecondary,
-                        )
-                    }
-                    StatusPill(text = "Monitored", accentColor = FocusColors.Emerald)
-                    IconButton(
-                        onClick = {
-                            onRequestRemoveCustomBrowser(pkg, label, uiState.isStrictLockEnabled)
-                        },
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = if (uiState.isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
-                            contentDescription = "Remove monitored app",
-                            tint = if (uiState.isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
+                            imageVector = Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = if (uiState.blockUnsupportedBrowsers) FocusColors.Emerald else FocusColors.Indigo,
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Web Browsers",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FocusColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Block unlisted browsers so blocked sites stay blocked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FocusColors.TextSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = uiState.blockUnsupportedBrowsers,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    confirmBeforeGuardedAdd(
+                                        "Block unlisted browsers?",
+                                        "Browsers not on your covered list will be blocked so websites cannot be bypassed.",
+                                        "Turn on",
+                                    ) {
+                                        onToggleBlockUnsupportedBrowsers(true, false)
+                                    }
+                                } else {
+                                    onToggleBlockUnsupportedBrowsers(false, uiState.isStrictLockEnabled)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = FocusColors.Emerald,
+                                uncheckedThumbColor = FocusColors.TextSecondary,
+                                uncheckedTrackColor = FocusColors.HairlineBorder,
+                            ),
+                        )
+                    }
+
+                    if (installedApps.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showAddAppBrowserDialog = true },
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = FocusColors.Indigo,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Add Another Browser",
+                                color = FocusColors.Indigo,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    CollapsibleListTrayHeader(
+                        label = "Installed Browsers ($totalBrowsersCount)",
+                        expanded = browsersListExpanded,
+                        enabled = totalBrowsersCount > 0,
+                        onClick = { browsersListExpanded = !browsersListExpanded },
+                    )
+
+                    AnimatedVisibility(visible = browsersListExpanded && totalBrowsersCount > 0) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(uiState.detectedBrowsers, key = { "browser_${it.packageName}" }) { browser ->
+                                val isMonitored = browser.isBuiltInSupported ||
+                                    browser.packageName in uiState.customBrowserPackages
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(FocusColors.SurfaceElevated)
+                                        .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = null,
+                                        tint = if (isMonitored) FocusColors.Emerald else FocusColors.Amber,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = browser.appName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = FocusColors.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (browser.isBuiltInSupported) {
+                                                "Covered automatically"
+                                            } else if (isMonitored) {
+                                                "Added browser"
+                                            } else {
+                                                "Not covered"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FocusColors.TextSecondary,
+                                        )
+                                    }
+                                    StatusPill(
+                                        text = if (isMonitored) "Covered" else "Uncovered",
+                                        accentColor = if (isMonitored) FocusColors.Emerald else FocusColors.Amber,
+                                    )
+                                }
+                            }
+
+                            items(extraMonitoredPkgs, key = { "extra_browser_$it" }) { pkg ->
+                                val label = installedApps.firstOrNull { it.first == pkg }?.second ?: pkg
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(FocusColors.SurfaceElevated)
+                                        .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = null,
+                                        tint = FocusColors.Emerald,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = FocusColors.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "Added browser",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = FocusColors.TextSecondary,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onRequestRemoveCustomBrowser(pkg, label, uiState.isStrictLockEnabled)
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
+                                            contentDescription = "Remove monitored app",
+                                            tint = if (uiState.isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
 
-        if (installedApps.isNotEmpty()) {
-            item {
-                OutlinedButton(
-                    onClick = { showAddAppBrowserDialog = true },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.55f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        tint = FocusColors.Indigo,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(
-                        text = "Add Another Browser or In-App WebView",
-                        color = FocusColors.Indigo,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
+@Composable
+private fun CollapsibleListTrayHeader(
+    label: String,
+    expanded: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(FocusColors.SurfaceElevated)
+            .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (enabled) FocusColors.TextPrimary else FocusColors.TextMuted,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (enabled) {
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = if (expanded) "Collapse list" else "Expand list",
+                tint = FocusColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
+}
+
+@Composable
+private fun AddAppByNameDialog(
+    onDismiss: () -> Unit,
+    onSubmitAppName: (String) -> Unit,
+) {
+    var nameInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FocusColors.SurfaceCard,
+        title = {
+            Text(
+                text = "Block App by Name",
+                color = FocusColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Type an app name to block it even if it is not installed yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    placeholder = { Text("App name (e.g. Threads)", color = FocusColors.TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FocusColors.Indigo,
+                        unfocusedBorderColor = FocusColors.HairlineBorder,
+                        focusedTextColor = FocusColors.TextPrimary,
+                        unfocusedTextColor = FocusColors.TextPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            if (nameInput.trim().isNotEmpty()) {
+                TextButton(onClick = { onSubmitAppName(nameInput.trim()) }) {
+                    Text("Submit", color = FocusColors.Rose, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = FocusColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun AddWebsiteDialog(
+    title: String,
+    subtitle: String,
+    placeholder: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var domainInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FocusColors.SurfaceCard,
+        title = {
+            Text(
+                text = title,
+                color = FocusColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+                OutlinedTextField(
+                    value = domainInput,
+                    onValueChange = { domainInput = it },
+                    placeholder = { Text(placeholder, color = FocusColors.TextMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FocusColors.Indigo,
+                        unfocusedBorderColor = FocusColors.HairlineBorder,
+                        focusedTextColor = FocusColors.TextPrimary,
+                        unfocusedTextColor = FocusColors.TextPrimary,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            if (domainInput.trim().isNotEmpty()) {
+                TextButton(onClick = { onSubmit(domainInput.trim()) }) {
+                    Text("Submit", color = FocusColors.Rose, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = FocusColors.TextSecondary)
+            }
+        },
+    )
 }
 
 @Composable
@@ -1056,7 +1209,7 @@ private fun AddCustomBrowserDialog(
         containerColor = FocusColors.SurfaceCard,
         title = {
             Text(
-                text = "Monitor Browser / App",
+                text = "Add a Browser",
                 color = FocusColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
             )
@@ -1064,7 +1217,7 @@ private fun AddCustomBrowserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pick any unlisted browser or app with an in-app browser to inspect for blocked websites.",
+                    text = "Pick any browser or app that opens web links so Sentinel can block listed sites inside it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -1139,18 +1292,17 @@ private fun PopularAppChip(
     isStrictLockEnabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = remember { RoundedCornerShape(10.dp) }
     val bgColor = if (isBlocked) FocusColors.Rose.copy(alpha = 0.18f) else FocusColors.SurfaceElevated
-    val borderColor = if (isBlocked) FocusColors.Rose.copy(alpha = 0.65f) else FocusColors.HairlineBorder
+    val borderColor = if (isBlocked) FocusColors.Rose.copy(alpha = 0.7f) else FocusColors.HairlineBorder
     val contentColor = if (isBlocked) FocusColors.Rose else FocusColors.TextPrimary
 
     Box(
         modifier = Modifier
-            .clip(shape)
+            .clip(RoundedCornerShape(10.dp))
             .background(bgColor)
-            .border(1.dp, borderColor, shape)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1185,50 +1337,50 @@ private fun BlockedTargetRow(
     onToggleRewire: (() -> Unit)? = null,
     onDelete: () -> Unit,
 ) {
-    ShadcnCard(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(FocusColors.SurfaceElevated)
+            .border(1.dp, FocusColors.HairlineBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Block,
-                contentDescription = null,
-                tint = if (rewirePhase != null) FocusColors.Indigo else FocusColors.Rose,
+        Icon(
+            imageVector = Icons.Default.Block,
+            contentDescription = null,
+            tint = if (rewirePhase != null) FocusColors.Indigo else FocusColors.Rose,
+            modifier = Modifier.size(18.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = FocusColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = FocusColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = FocusColors.TextSecondary,
-                )
-            }
-            if (onToggleRewire != null) {
-                Box(modifier = Modifier.clickable(onClick = onToggleRewire)) {
-                    StatusPill(
-                        text = if (rewirePhase != null) "Rewire P$rewirePhase" else "Rewire",
-                        accentColor = if (rewirePhase != null) FocusColors.Indigo else FocusColors.TextMuted,
-                    )
-                }
-            } else {
-                StatusPill(text = "Blocked", accentColor = FocusColors.Rose)
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = if (isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
-                    contentDescription = "Remove block",
-                    tint = if (isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = FocusColors.TextSecondary,
+            )
+        }
+        if (onToggleRewire != null) {
+            Box(modifier = Modifier.clickable(onClick = onToggleRewire)) {
+                StatusPill(
+                    text = if (rewirePhase != null) "Rewire P$rewirePhase" else "Rewire",
+                    accentColor = if (rewirePhase != null) FocusColors.Indigo else FocusColors.TextMuted,
                 )
             }
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+            Icon(
+                imageVector = if (isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
+                contentDescription = "Remove block",
+                tint = if (isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

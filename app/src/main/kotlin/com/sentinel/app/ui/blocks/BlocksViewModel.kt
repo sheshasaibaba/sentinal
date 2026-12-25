@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,24 @@ class BlocksViewModel(
 
     init {
         refreshInstalledBrowsers()
+        backfillMissingPresetWebsites()
+    }
+
+    private fun backfillMissingPresetWebsites() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val apps = blocklistRepository.observeBlockedTargets(BlockedTargetType.UNINSTALLED_APP).first()
+            val existingSites = blocklistRepository.observeBlockedTargets(BlockedTargetType.WEBSITE)
+                .first()
+                .map { DefaultBlockRules.normalizeDomainPattern(it.value) }
+                .toSet()
+            for (app in apps) {
+                for (domain in DefaultBlockRules.primaryDomainsForAppName(app.value)) {
+                    if (domain !in existingSites) {
+                        blocklistRepository.addBlockedTarget(domain, BlockedTargetType.WEBSITE)
+                    }
+                }
+            }
+        }
     }
 
     val uiState: StateFlow<BlocksUiState> = combine(
@@ -99,14 +118,15 @@ class BlocksViewModel(
 
     fun addUninstalledApp(name: String) {
         viewModelScope.launch {
-            val ok = blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)
-            if (ok) {
-                DefaultBlockRules.deriveDomainsForAppName(name).firstOrNull()?.let { primaryDomain ->
-                    blocklistRepository.addBlockedTarget(primaryDomain, BlockedTargetType.WEBSITE)
+            val appAdded = blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)
+            var siteAdded = false
+            for (domain in DefaultBlockRules.primaryDomainsForAppName(name)) {
+                if (blocklistRepository.addBlockedTarget(domain, BlockedTargetType.WEBSITE)) {
+                    siteAdded = true
                 }
             }
-            feedbackFlow.value = if (ok) {
-                "Blocked \"$name\" across app launch, Play Store & web."
+            feedbackFlow.value = if (appAdded || siteAdded) {
+                "Blocked \"$name\" across app launch, Play Store, and web."
             } else {
                 "\"$name\" is already blocked or invalid."
             }
@@ -117,17 +137,21 @@ class BlocksViewModel(
         viewModelScope.launch {
             var addedCount = 0
             for (name in names) {
-                if (blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)) {
-                    DefaultBlockRules.deriveDomainsForAppName(name).firstOrNull()?.let { primaryDomain ->
-                        blocklistRepository.addBlockedTarget(primaryDomain, BlockedTargetType.WEBSITE)
+                val appAdded = blocklistRepository.addBlockedTarget(name, BlockedTargetType.UNINSTALLED_APP)
+                var siteAdded = false
+                for (domain in DefaultBlockRules.primaryDomainsForAppName(name)) {
+                    if (blocklistRepository.addBlockedTarget(domain, BlockedTargetType.WEBSITE)) {
+                        siteAdded = true
                     }
+                }
+                if (appAdded || siteAdded) {
                     addedCount++
                 }
             }
             feedbackFlow.value = if (addedCount > 0) {
-                "Blocked $addedCount popular apps across Play Store, app launch & web."
+                "Blocked $addedCount popular apps and their websites."
             } else {
-                "All selected social media apps are already blocked."
+                "All selected social apps are already blocked."
             }
         }
     }
@@ -146,7 +170,7 @@ class BlocksViewModel(
     fun addCustomBrowser(packageName: String, label: String) {
         viewModelScope.launch {
             settingsRepository.addCustomBrowser(packageName)
-            feedbackFlow.value = "Now monitoring \"$label\" for blocked websites (no VPN needed)."
+            feedbackFlow.value = "Added \"$label\" to your covered browsers."
         }
     }
 
@@ -160,9 +184,9 @@ class BlocksViewModel(
         viewModelScope.launch {
             settingsRepository.setBlockUnsupportedBrowsers(enabled)
             feedbackFlow.value = if (enabled) {
-                "Unsupported browsers will now be blocked automatically."
+                "Unlisted browsers will now be blocked."
             } else {
-                "Unsupported browser blocking disabled."
+                "Unlisted browser blocking turned off."
             }
         }
     }

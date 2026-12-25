@@ -72,6 +72,8 @@ import com.sentinel.app.ui.theme.TabularNumStyle
 @Composable
 fun AppsScreen(
     uiState: AppsUiState,
+    activeRewireCount: Int = 0,
+    activeRewireMaxPhase: Int = 0,
     onSearchQueryChange: (String) -> Unit,
     onSaveLimit: (packageName: String, appName: String, newLimitMinutes: Int, requiresGauntlet: Boolean) -> Unit,
     onDeleteLimit: (packageName: String, requiresGauntlet: Boolean) -> Unit,
@@ -82,6 +84,7 @@ fun AppsScreen(
 ) {
     var selectedItem by remember { mutableStateOf<AppRowItem?>(null) }
     var pendingTightenConfirmation by remember { mutableStateOf<Pair<AppRowItem, Int>?>(null) }
+    var pendingRewireEnable by remember { mutableStateOf<AppRowItem?>(null) }
 
     Column(
         modifier = modifier
@@ -113,7 +116,51 @@ fun AppsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Rewire Mode overview banner (lives here alongside per-app timers & Rewire toggles)
+        ShadcnCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = if (activeRewireCount > 0) {
+                FocusColors.Indigo.copy(alpha = 0.6f)
+            } else {
+                FocusColors.HairlineBorder
+            },
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Rewire Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = FocusColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (activeRewireCount > 0) {
+                            "$activeRewireCount active · Highest Phase $activeRewireMaxPhase/4 · Tap any app to manage"
+                        } else {
+                            "4-phase gradual habit unwind · Tap any app below to start"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FocusColors.TextSecondary,
+                    )
+                }
+                StatusPill(
+                    text = if (activeRewireCount > 0) "ACTIVE" else "4-PHASE",
+                    accentColor = if (activeRewireCount > 0) FocusColors.Indigo else FocusColors.TextMuted,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         OutlinedTextField(
             value = uiState.searchQuery,
@@ -208,7 +255,7 @@ fun AppsScreen(
                 onToggleRewire = { enable ->
                     selectedItem = null
                     if (enable) {
-                        onEnableRewire(current.app.packageName, current.app.appName)
+                        pendingRewireEnable = current
                     } else {
                         onDisableRewire(
                             current.app.packageName,
@@ -275,6 +322,49 @@ fun AppsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingTightenConfirmation = null }) {
+                    Text("Cancel", color = FocusColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    pendingRewireEnable?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRewireEnable = null },
+            containerColor = FocusColors.SurfaceCard,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = FocusColors.Amber,
+                )
+            },
+            title = {
+                Text(
+                    text = "Turn on Rewire Mode for ${item.app.appName}?",
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "This starts a 4-phase gradual unwind for ${item.app.appName}. If Strict Lock is on, turning Rewire Mode off later requires passing the Unlock Gauntlet. Are you sure?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRewireEnable = null
+                        onEnableRewire(item.app.packageName, item.app.appName)
+                    },
+                ) {
+                    Text("Turn on", color = FocusColors.Indigo, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRewireEnable = null }) {
                     Text("Cancel", color = FocusColors.TextSecondary)
                 }
             },

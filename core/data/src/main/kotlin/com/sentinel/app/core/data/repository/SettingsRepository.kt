@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.sentinel.app.core.data.datastore.SettingsDataStore
 import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.model.FocusShieldSettings
+import com.sentinel.app.core.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 
 interface SettingsRepository {
@@ -31,6 +32,7 @@ interface SettingsRepository {
     suspend fun setBlockUnsupportedBrowsers(enabled: Boolean)
     suspend fun setAdultContentBlockEnabled(enabled: Boolean)
     suspend fun setAllowPublicDnsFallback(enabled: Boolean)
+    suspend fun setThemeMode(mode: ThemeMode) {}
     suspend fun startRecoveryTimer()
     suspend fun checkpointRecoveryTimer()
     suspend fun updateSchedule(schedule: FocusSchedule)
@@ -114,6 +116,10 @@ class DataStoreSettingsRepository(
 
     override suspend fun setAllowPublicDnsFallback(enabled: Boolean) {
         dataStore.setAllowPublicDnsFallback(enabled)
+    }
+
+    override suspend fun setThemeMode(mode: ThemeMode) {
+        dataStore.setThemeMode(mode)
     }
 
     override suspend fun startRecoveryTimer() {

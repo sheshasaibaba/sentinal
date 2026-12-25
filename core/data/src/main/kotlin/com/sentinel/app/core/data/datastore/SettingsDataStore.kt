@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.model.FocusShieldSettings
+import com.sentinel.app.core.data.model.ThemeMode
 import com.sentinel.app.core.data.security.RecoveryKeyGenerator
 import com.sentinel.app.core.data.security.RecoveryTimerEngine
 import com.sentinel.app.core.data.security.RecoveryTimerState
@@ -70,6 +71,7 @@ class SettingsDataStore internal constructor(
         val DEFAULTS_SEEDED = booleanPreferencesKey("defaults_seeded")
         val STORAGE_RECOVERY_MODE = booleanPreferencesKey("storage_recovery_mode")
         val ALLOW_PUBLIC_DNS_FALLBACK = booleanPreferencesKey("allow_public_dns_fallback")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val settings: Flow<FocusShieldSettings> = dataStore.data
@@ -122,6 +124,9 @@ class SettingsDataStore internal constructor(
             isAdultContentBlockEnabled = prefs[Keys.IS_ADULT_CONTENT_BLOCK_ENABLED] ?: false,
             storageRecoveryRequired = isRecovery,
             allowPublicDnsFallback = prefs[Keys.ALLOW_PUBLIC_DNS_FALLBACK] ?: false,
+            themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
+                runCatching { ThemeMode.valueOf(raw) }.getOrNull()
+            } ?: ThemeMode.DARK,
         )
     }
 
@@ -426,6 +431,12 @@ class SettingsDataStore internal constructor(
     suspend fun setAllowPublicDnsFallback(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[Keys.ALLOW_PUBLIC_DNS_FALLBACK] = enabled
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
         }
     }
 

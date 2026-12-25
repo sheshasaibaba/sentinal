@@ -327,7 +327,7 @@ object ScreenGuardEvaluator {
                 return GuardDecision.Block(
                     source = BlockSource.ACCESSIBILITY_BROWSER,
                     matchedTarget = UNSUPPORTED_BROWSER_TARGET,
-                    reason = "This browser is not in your Protected Browsers list. Add it in Sentinel Blocks or use a supported browser.",
+                    reason = "This browser is not on your Web Browsers list. Add it in Sentinel Blocklist or use a covered browser.",
                     requireHomeAction = false,
                 )
             }

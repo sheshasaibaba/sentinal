@@ -210,6 +210,21 @@ object DefaultBlockRules {
         return setOf("$clean.com")
     }
 
+    /** Primary user-facing website domains to show in the Blocked Websites list for an app. */
+    fun primaryDomainsForAppName(appName: String): List<String> {
+        val preset = findPreset(appName)
+        if (preset != null) {
+            return when (preset.canonicalKey) {
+                "twitter" -> listOf("x.com", "twitter.com")
+                "threads" -> listOf("threads.net", "threads.com")
+                else -> preset.domains.take(1)
+            }
+        }
+        val clean = sanitizeName(appName)
+        if (clean.length < 2) return emptyList()
+        return listOf("$clean.com")
+    }
+
     fun derivePackageNamesForAppName(appName: String): Set<String> {
         return findPreset(appName)?.packageNames?.toSet().orEmpty()
     }

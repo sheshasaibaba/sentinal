@@ -8,6 +8,7 @@ import com.sentinel.app.core.data.model.BlockLogEntry
 import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.model.FocusShieldSettings
 import com.sentinel.app.core.data.model.ResistedTargetStat
+import com.sentinel.app.core.data.model.ThemeMode
 import com.sentinel.app.core.data.repository.BlocklistRepository
 import com.sentinel.app.core.data.repository.RewireRepository
 import com.sentinel.app.core.data.repository.SettingsRepository
@@ -214,6 +215,12 @@ class ShieldViewModel(
     fun setAllowPublicDnsFallback(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setAllowPublicDnsFallback(enabled)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(mode)
         }
     }
 
