@@ -246,7 +246,7 @@ class BlockerAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Rewire Mode evaluation (independent of Strict Mode — works with or without Strict Mode).
+        // Rewire Mode runs on its own, whether Strict Lock is on or off.
         val rewireSchedules = BlockerRuntimeBridge.latestRewireSchedules.get()
         if (!isSettingsPkg && rewireSchedules.isNotEmpty()) {
             val nowMs = System.currentTimeMillis()
@@ -439,21 +439,21 @@ class BlockerAccessibilityService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(HOME_SETTLE_DELAY_MS)
-                    launchOverlay(null)
+                    launchOverlayWithReassert(null, blockedPkg, launchOverlay)
                 }
             }
             isBrowserRedirect -> {
                 redirectBrowserToSafeTab(blockedPkg)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(BROWSER_REDIRECT_SETTLE_DELAY_MS)
-                    launchOverlay(blockedPkg)
+                    launchOverlayWithReassert(blockedPkg, blockedPkg, launchOverlay)
                 }
             }
             isInAppTabBlock -> {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(BROWSER_REDIRECT_SETTLE_DELAY_MS)
-                    launchOverlay(null)
+                    launchOverlayWithReassert(null, blockedPkg, launchOverlay)
                 }
             }
             else -> {
@@ -475,6 +475,38 @@ class BlockerAccessibilityService : AccessibilityService() {
         }
 
         recordBlockLogDebounced(now, decision)
+    }
+
+    /**
+     * Launches the block overlay and retries briefly on cold start if the browser redirect
+     * trampoline or system transition keeps Sentinel from reaching the foreground on attempt 1.
+     */
+    private suspend fun launchOverlayWithReassert(
+        browserPkg: String?,
+        blockedPkg: String,
+        launchOverlay: (String?) -> Unit,
+    ) {
+        launchOverlay(browserPkg)
+        repeat(COLD_START_OVERLAY_MAX_RETRIES) {
+            delay(OVERLAY_REASSERT_DELAY_MS)
+            val activePkg = currentActivePackage()
+            if (activePkg == packageName) return
+            // Re-launch if we're still stuck in the blocked app, launcher, or system transition.
+            val isLauncher = activePkg != null && (
+                activePkg.contains("launcher", ignoreCase = true) ||
+                    activePkg.contains("home", ignoreCase = true)
+                )
+            if (activePkg == null ||
+                activePkg == blockedPkg ||
+                isLauncher ||
+                ScreenGuardEvaluator.isTransientSystemPackage(activePkg)
+            ) {
+                launchOverlay(browserPkg)
+            } else {
+                // User already moved to another unrelated app; stop re-asserting.
+                return
+            }
+        }
     }
 
     private fun recordBlockLogDebounced(now: Long, decision: GuardDecision.Block) {
@@ -768,8 +800,9 @@ class BlockerAccessibilityService : AccessibilityService() {
         private const val BACK_NOTIFY_DEBOUNCE_MS = 700L
         private const val BLOCK_LOG_DEBOUNCE_MS = 2_000L
         private const val HOME_SETTLE_DELAY_MS = 380L
-        private const val BROWSER_REDIRECT_SETTLE_DELAY_MS = 180L
-        private const val OVERLAY_REASSERT_DELAY_MS = 280L
+        private const val BROWSER_REDIRECT_SETTLE_DELAY_MS = 320L
+        private const val OVERLAY_REASSERT_DELAY_MS = 350L
+        private const val COLD_START_OVERLAY_MAX_RETRIES = 3
         private const val CONTENT_SCAN_MIN_INTERVAL_MS = 400L
         private const val SETTINGS_CONTENT_SCAN_MIN_INTERVAL_MS = 100L
         private const val MIN_USAGE_RECHECK_DELAY_MS = 1_000L

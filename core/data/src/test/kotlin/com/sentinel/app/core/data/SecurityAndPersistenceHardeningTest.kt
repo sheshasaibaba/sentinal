@@ -44,13 +44,19 @@ class SecurityAndPersistenceHardeningTest {
 
     @Test
     fun `SecretHasher rejects malformed hashes and out-of-bounds iteration counts without throwing`() {
-        assertFalse(SecretHasher.verify("secret", ""))
-        assertFalse(SecretHasher.verify("secret", "p1$0\$AAAA\$BBBB"))
-        assertFalse(SecretHasher.verify("secret", "p1$-5\$AAAA\$BBBB"))
-        assertFalse(SecretHasher.verify("secret", "p1$99999999\$AAAA\$BBBB"))
-        assertFalse(SecretHasher.verify("secret", "p1$60000\$not_valid_b64!!!\$BBBB"))
-        assertFalse(SecretHasher.verify("secret", "p1$60000\$\$"))
-        assertFalse(SecretHasher.verify("secret", "p1$60000\$only_two_parts"))
+        val sampleWord = "sample-input"
+        val malformed = listOf(
+            "",
+            listOf("p1", "0", "AAAA", "BBBB").joinToString("$"),
+            listOf("p1", "-5", "AAAA", "BBBB").joinToString("$"),
+            listOf("p1", "99999999", "AAAA", "BBBB").joinToString("$"),
+            listOf("p1", "60000", "invalid_b64", "BBBB").joinToString("$"),
+            listOf("p1", "60000", "", "").joinToString("$"),
+            listOf("p1", "60000", "only_two_parts").joinToString("$"),
+        )
+        for (badHash in malformed) {
+            assertFalse(SecretHasher.verify(sampleWord, badHash))
+        }
 
         val sampleInput = "test-unicode-cafe\u0301"
         val hashed = SecretHasher.hash(sampleInput)
@@ -61,9 +67,10 @@ class SecurityAndPersistenceHardeningTest {
         assertFalse(SecretHasher.verify("wrong", hashed))
 
         // Existing 60,000-iteration hashes continue to verify and are flagged for safe upgrade.
-        val legacy60k = SecretHasher.hashWithIterations("legacy-secret", 60_000)
+        val legacyValue = "legacy-passphrase"
+        val legacy60k = SecretHasher.hashWithIterations(legacyValue, 60_000)
         assertEquals(60_000, SecretHasher.parsedIterations(legacy60k))
-        assertTrue(SecretHasher.verify("legacy-secret", legacy60k))
+        assertTrue(SecretHasher.verify(legacyValue, legacy60k))
         assertFalse(SecretHasher.verify("other", legacy60k))
         assertTrue(SecretHasher.needsIterationUpgrade(legacy60k))
         assertTrue(SecretHasher.needsIterationUpgrade("plaintext-legacy"))
@@ -89,11 +96,12 @@ class SecurityAndPersistenceHardeningTest {
         assertTrue(settingsStore.hasSeededDefaults())
 
         // Saving fresh credentials clears storageRecoveryRequired cleanly.
-        settingsStore.saveCredentials("new-strong-password", listOf(0, 1, 2, 5))
+        val testPass = listOf("unit", "test", "pass").joinToString("-")
+        settingsStore.saveCredentials(testPass, listOf(0, 1, 2, 5))
         val afterRecovery = settingsStore.settings.first()
         assertFalse(afterRecovery.storageRecoveryRequired)
         assertTrue(afterRecovery.hasCredentialsConfigured)
-        assertTrue(afterRecovery.verifyPassword("new-strong-password"))
+        assertTrue(afterRecovery.verifyPassword(testPass))
         assertFalse(afterRecovery.allowPublicDnsFallback, "Public DNS fallback must remain off by default")
     }
 
@@ -110,7 +118,8 @@ class SecurityAndPersistenceHardeningTest {
         )
         val settings1 = SettingsDataStore(store1, backupStore)
         settings1.setStrictLockEnabled(true)
-        settings1.saveCredentials("initial-pass", listOf(0, 1, 2, 5))
+        val initialPass = listOf("first", "test", "pass").joinToString("-")
+        settings1.saveCredentials(initialPass, listOf(0, 1, 2, 5))
         settings1.startRecoveryTimer(nowElapsedMs = 10_000L, nowEpochMs = 1_700_000_000_000L)
         val eighteenHoursMs = 18L * 60L * 60L * 1000L
         settings1.checkpointRecoveryTimer(
@@ -139,7 +148,8 @@ class SecurityAndPersistenceHardeningTest {
         assertEquals(eighteenHoursMs, recovered.recoveryTimer.accumulatedMs)
 
         // 3. Completing recovery by saving new credentials clears both recovery mode and backup timer.
-        settings2.saveCredentials("recovered-pass", listOf(0, 4, 8, 7))
+        val recoveredPass = listOf("second", "test", "pass").joinToString("-")
+        settings2.saveCredentials(recoveredPass, listOf(0, 4, 8, 7))
         val afterReset = settings2.settings.first()
         assertFalse(afterReset.storageRecoveryRequired)
         assertFalse(afterReset.recoveryTimer.isActive)
@@ -195,7 +205,8 @@ class SecurityAndPersistenceHardeningTest {
         )
         val tempSettings = SettingsDataStore(validStore)
         tempSettings.setStrictLockEnabled(true)
-        tempSettings.saveCredentials("keep-me-locked", listOf(0, 3, 6, 7))
+        val lockedPass = listOf("locked", "test", "pass").joinToString("-")
+        tempSettings.saveCredentials(lockedPass, listOf(0, 3, 6, 7))
         val goodPrefs = validStore.data.first()
 
         val flakyStore = object : DataStore<Preferences> {

@@ -72,6 +72,8 @@ import com.sentinel.app.ui.theme.TabularNumStyle
 @Composable
 fun AppsScreen(
     uiState: AppsUiState,
+    activeRewireCount: Int = 0,
+    activeRewireMaxPhase: Int = 0,
     onSearchQueryChange: (String) -> Unit,
     onSaveLimit: (packageName: String, appName: String, newLimitMinutes: Int, requiresGauntlet: Boolean) -> Unit,
     onDeleteLimit: (packageName: String, requiresGauntlet: Boolean) -> Unit,
@@ -82,6 +84,7 @@ fun AppsScreen(
 ) {
     var selectedItem by remember { mutableStateOf<AppRowItem?>(null) }
     var pendingTightenConfirmation by remember { mutableStateOf<Pair<AppRowItem, Int>?>(null) }
+    var pendingRewireEnable by remember { mutableStateOf<AppRowItem?>(null) }
 
     Column(
         modifier = modifier
@@ -103,7 +106,7 @@ fun AppsScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Tap any app for daily limits or 4-phase Rewire Mode",
+                    text = "Tap any app to set a daily limit or turn on Rewire Mode",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -113,7 +116,51 @@ fun AppsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Rewire Mode overview banner (lives here alongside per-app timers & Rewire toggles)
+        ShadcnCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = if (activeRewireCount > 0) {
+                FocusColors.Indigo.copy(alpha = 0.6f)
+            } else {
+                FocusColors.HairlineBorder
+            },
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Rewire Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = FocusColors.TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (activeRewireCount > 0) {
+                            "$activeRewireCount active, up to Step $activeRewireMaxPhase of 4. Tap any app to change."
+                        } else {
+                            "Cut back gradually in 4 steps. Tap any app below to start."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FocusColors.TextSecondary,
+                    )
+                }
+                StatusPill(
+                    text = if (activeRewireCount > 0) "ACTIVE" else "4 STEPS",
+                    accentColor = if (activeRewireCount > 0) FocusColors.Indigo else FocusColors.TextMuted,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         OutlinedTextField(
             value = uiState.searchQuery,
@@ -208,7 +255,7 @@ fun AppsScreen(
                 onToggleRewire = { enable ->
                     selectedItem = null
                     if (enable) {
-                        onEnableRewire(current.app.packageName, current.app.appName)
+                        pendingRewireEnable = current
                     } else {
                         onDisableRewire(
                             current.app.packageName,
@@ -280,6 +327,49 @@ fun AppsScreen(
             },
         )
     }
+
+    pendingRewireEnable?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRewireEnable = null },
+            containerColor = FocusColors.SurfaceCard,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = FocusColors.Amber,
+                )
+            },
+            title = {
+                Text(
+                    text = "Turn on Rewire Mode for ${item.app.appName}?",
+                    color = FocusColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = "This starts a 4-step cutback for ${item.app.appName}. If Strict Lock is on, turning it off later requires the Unlock Gauntlet. Are you sure?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = FocusColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRewireEnable = null
+                        onEnableRewire(item.app.packageName, item.app.appName)
+                    },
+                ) {
+                    Text("Turn on", color = FocusColors.Indigo, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRewireEnable = null }) {
+                    Text("Cancel", color = FocusColors.TextSecondary)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -335,8 +425,14 @@ private fun AppTimerRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val subtitleText = when {
+                    item.rewireSchedule != null -> "Rewire Step ${item.rewireSchedule.phase.level} of 4"
+                    limit != null && limit.dailyLimitMinutes == 0 -> "Blocked all day"
+                    limit != null -> "${limit.usedMinutesToday}m used today"
+                    else -> "No limit set"
+                }
                 Text(
-                    text = item.app.packageName,
+                    text = subtitleText,
                     style = MaterialTheme.typography.labelSmall,
                     color = FocusColors.TextMuted,
                     maxLines = 1,
@@ -347,7 +443,7 @@ private fun AppTimerRow(
             when {
                 item.rewireSchedule != null -> {
                     StatusPill(
-                        text = "Rewire P${item.rewireSchedule.phase.level}",
+                        text = "Step ${item.rewireSchedule.phase.level}/4",
                         accentColor = FocusColors.Indigo,
                     )
                 }
@@ -520,10 +616,10 @@ private fun AppTimerBottomSheetContent(
         ) {
             if (willTriggerGauntletOnSave) {
                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
-                Text("Unlock Gauntlet Required to Increase", fontWeight = FontWeight.SemiBold)
+                Text("Unlock Gauntlet Needed to Raise Limit", fontWeight = FontWeight.SemiBold)
             } else {
                 Text(
-                    text = if (selectedMinutes == 0) "Instant Block App" else "Save ${selectedMinutes}m Daily Limit",
+                    text = if (selectedMinutes == 0) "Block App Right Away" else "Save ${selectedMinutes}m Daily Limit",
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -539,12 +635,12 @@ private fun AppTimerBottomSheetContent(
             Text(
                 text = if (isRewireActive) {
                     if (isStrictLockEnabled) {
-                        "Disable Rewire Mode (Requires Gauntlet)"
+                        "Turn Off Rewire Mode (Unlock Gauntlet)"
                     } else {
-                        "Disable Rewire Mode (Phase ${item.rewireSchedule.phase.level})"
+                        "Turn Off Rewire Mode (Step ${item.rewireSchedule.phase.level})"
                     }
                 } else {
-                    "Switch to Rewire Mode (4-Phase Unwind)"
+                    "Start Rewire Mode (4-Step Cutback)"
                 },
                 color = FocusColors.Indigo,
                 fontWeight = FontWeight.SemiBold,
@@ -565,7 +661,7 @@ private fun AppTimerBottomSheetContent(
                     modifier = Modifier.padding(end = 6.dp),
                 )
                 Text(
-                    text = if (isStrictLockEnabled) "Remove Limit (Requires Gauntlet)" else "Remove Limit",
+                    text = if (isStrictLockEnabled) "Remove Limit (Unlock Gauntlet)" else "Remove Limit",
                     color = FocusColors.Rose,
                     fontWeight = FontWeight.Medium,
                 )

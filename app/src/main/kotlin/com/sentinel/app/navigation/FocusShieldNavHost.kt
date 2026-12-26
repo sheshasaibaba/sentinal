@@ -72,9 +72,9 @@ import com.sentinel.app.ui.shield.StrictModeWarningDialog
 import com.sentinel.app.ui.theme.FocusColors
 
 private enum class FocusTab(val label: String, val icon: ImageVector) {
-    APPS("Apps", Icons.Default.Apps),
-    BLOCKS("Blocks", Icons.Default.Block),
     SHIELD("Shield", Icons.Default.Shield),
+    BLOCKLIST("Blocklist", Icons.Default.Block),
+    APPS("Apps", Icons.Default.Apps),
 }
 
 private enum class TopDestination {
@@ -89,7 +89,7 @@ private sealed interface PendingGuardedAction {
     val description: String
 
     data object DisableStrictLock : PendingGuardedAction {
-        override val description: String = "Disable Strict Anti-Tamper Lock"
+        override val description: String = "Turn off Strict Lock"
     }
 
     data class IncreaseAppTimer(
@@ -110,13 +110,13 @@ private sealed interface PendingGuardedAction {
         val packageName: String,
         val appName: String,
     ) : PendingGuardedAction {
-        override val description: String = "Disable Rewire Mode for $appName"
+        override val description: String = "Turn off Rewire Mode for $appName"
     }
 
     data class DisableRewireDomain(
         val domain: String,
     ) : PendingGuardedAction {
-        override val description: String = "Disable Rewire Mode for $domain"
+        override val description: String = "Turn off Rewire Mode for $domain"
     }
 
     data class DeleteBlockedTarget(
@@ -133,18 +133,18 @@ private sealed interface PendingGuardedAction {
     }
 
     data object ManageDeviceAdmin : PendingGuardedAction {
-        override val description: String = "Deactivate Device Admin protection"
+        override val description: String = "Turn off Uninstall Guard"
     }
 
     data class RemoveCustomBrowser(
         val packageName: String,
         val label: String,
     ) : PendingGuardedAction {
-        override val description: String = "Stop monitoring browser: $label"
+        override val description: String = "Remove browser: $label"
     }
 
     data object DisableBlockUnsupportedBrowsers : PendingGuardedAction {
-        override val description: String = "Disable unsupported browser blocking"
+        override val description: String = "Allow other browsers"
     }
 
     data object DisableAdultContentBlock : PendingGuardedAction {
@@ -381,6 +381,8 @@ fun FocusShieldNavHost(
                             when (tab) {
                                 FocusTab.APPS -> AppsScreen(
                                     uiState = appsState,
+                                    activeRewireCount = shieldState.activeRewireCount,
+                                    activeRewireMaxPhase = shieldState.activeRewireMaxPhase,
                                     onSearchQueryChange = appsViewModel::updateSearchQuery,
                                     onSaveLimit = { pkg, name, newMins, requiresGauntlet ->
                                         if (requiresGauntlet) {
@@ -409,7 +411,7 @@ fun FocusShieldNavHost(
                                     loadAppIcon = appsViewModel::loadAppIcon,
                                 )
 
-                                FocusTab.BLOCKS -> BlocksScreen(
+                                FocusTab.BLOCKLIST -> BlocksScreen(
                                     uiState = blocksState,
                                     installedApps = remember(appsState.apps) {
                                         appsState.apps.map { it.app.packageName to it.app.appName }
@@ -495,7 +497,7 @@ fun FocusShieldNavHost(
                                         showFullScreenCredentialsSetup = true
                                     },
                                     onClearRecentBlocks = shieldViewModel::clearRecentBlockDetails,
-                                    onOpenRewireApps = { activeTab = FocusTab.APPS },
+                                    onSelectThemeMode = shieldViewModel::setThemeMode,
                                 )
                             }
                         }
@@ -522,9 +524,14 @@ private fun FloatingBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val barShape = remember { RoundedCornerShape(20.dp) }
-    val rimBrush = remember {
+    val isDark = FocusColors.isDark
+    val hairline = FocusColors.HairlineBorder
+    val rimBrush = remember(isDark, hairline) {
         Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.14f), FocusColors.HairlineBorder),
+            colors = listOf(
+                if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+                hairline,
+            ),
         )
     }
 

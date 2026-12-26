@@ -14,7 +14,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.sentinel.app.core.blocker.BlockerRuntimeBridge
 import com.sentinel.app.core.blocker.admin.FocusDeviceAdminReceiver
@@ -25,6 +28,7 @@ import com.sentinel.app.core.blocker.watchdog.WatchdogNotifier
 import com.sentinel.app.navigation.FocusShieldNavHost
 import com.sentinel.app.ui.shield.ShieldViewModel
 import com.sentinel.app.ui.theme.FocusShieldTheme
+import com.sentinel.app.ui.theme.resolveIsDarkTheme
 import com.sentinel.app.util.PermissionStatusChecker
 import com.sentinel.app.util.SystemPermissionsStatus
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +70,18 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            FocusShieldTheme {
+            val shieldUiState by shieldViewModel.uiState.collectAsStateWithLifecycle()
+            val themeMode = shieldUiState.settings.themeMode
+            val isDark = resolveIsDarkTheme(themeMode)
+            LaunchedEffect(isDark) {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            FocusShieldTheme(themeMode = themeMode) {
                 FocusShieldNavHost(
                     container = appContainer,
                     shieldViewModel = shieldViewModel,
@@ -158,7 +173,7 @@ class MainActivity : ComponentActivity() {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Prevents impulsive uninstallation of Sentinel while Strict Anti-Tamper Lock is enabled.",
+                "Keeps Sentinel from being uninstalled on impulse while Strict Lock is on.",
             )
         }
         startActivity(intent)

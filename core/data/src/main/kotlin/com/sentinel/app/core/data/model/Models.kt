@@ -10,6 +10,12 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
+enum class ThemeMode {
+    DARK,
+    LIGHT,
+    SYSTEM,
+}
+
 enum class BlockedTargetType {
     UNINSTALLED_APP,
     WEBSITE,
@@ -150,6 +156,8 @@ data class FocusShieldSettings(
      * so DNS queries are never silently sent to third-party resolvers.
      */
     val allowPublicDnsFallback: Boolean = false,
+    /** User-chosen appearance: DARK, LIGHT, or SYSTEM. */
+    val themeMode: ThemeMode = ThemeMode.DARK,
 ) {
     val hasCredentialsConfigured: Boolean
         get() = passwordHash.isNotEmpty() && patternHash.isNotEmpty()

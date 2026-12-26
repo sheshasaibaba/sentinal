@@ -19,9 +19,9 @@ class FocusDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         logSecurityState(context, "onDisableRequested")
         return if (BlockerRuntimeBridge.isDeviceAdminLocked()) {
-            "Strict Lock is active. Turning off Sentinel Device Admin weakens tamper protection. Finish the unlock inside Sentinel first."
+            "Strict Lock is on. Unlock inside Sentinel first before turning off Uninstall Guard."
         } else {
-            "Turning off Sentinel Device Admin removes uninstall friction until re-enabled."
+            "Turning this off removes uninstall protection until you turn it back on."
         }
     }
 

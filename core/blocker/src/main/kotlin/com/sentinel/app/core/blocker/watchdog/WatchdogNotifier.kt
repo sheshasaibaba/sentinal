@@ -46,9 +46,9 @@ object WatchdogNotifier {
         val manager = ensureChannel(context)
 
         val missingDesc = when {
-            missingAccessibility && missingDeviceAdmin -> "Accessibility Service and Device Admin are disabled"
-            missingAccessibility -> "Accessibility Service was turned off"
-            else -> "Device Admin Uninstall Guard was deactivated"
+            missingAccessibility && missingDeviceAdmin -> "App & Browser Guard and Uninstall Guard are off"
+            missingAccessibility -> "App & Browser Guard was turned off"
+            else -> "Uninstall Guard was turned off"
         }
 
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -123,7 +123,7 @@ object WatchdogNotifier {
             "Sentinel Protection Alerts",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Urgent alerts when Accessibility Service or Device Admin is disabled."
+            description = "Alerts when App & Browser Guard or Uninstall Guard is turned off."
             enableVibration(true)
         }
         manager.createNotificationChannel(channel)
