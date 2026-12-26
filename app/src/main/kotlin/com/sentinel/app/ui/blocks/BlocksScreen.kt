@@ -197,14 +197,14 @@ fun BlocksScreen(
     if (showAddWebsiteDialog) {
         AddWebsiteDialog(
             title = "Block a Website",
-            subtitle = "Enter a domain (e.g. reddit.com or x.com). It will be blocked in all browsers and in-app links.",
+            subtitle = "Enter a website address (like reddit.com or x.com). It will be blocked in your browsers and app links.",
             placeholder = "reddit.com",
             onDismiss = { showAddWebsiteDialog = false },
             onSubmit = { domain ->
                 showAddWebsiteDialog = false
                 confirmBeforeGuardedAdd(
                     "Block $domain?",
-                    "This blocks $domain across your browsers and in-app links.",
+                    "This blocks $domain in your browsers and app links.",
                     "Block",
                 ) {
                     onAddWebsite(domain)
@@ -216,14 +216,14 @@ fun BlocksScreen(
     if (showAddAdultSiteDialog) {
         AddWebsiteDialog(
             title = "Add Adult Website",
-            subtitle = "Add an extra domain on top of the built-in 930,000+ adult website list.",
+            subtitle = "Add an extra website on top of the built-in 930,000+ adult site list.",
             placeholder = "example.com",
             onDismiss = { showAddAdultSiteDialog = false },
             onSubmit = { domain ->
                 showAddAdultSiteDialog = false
                 confirmBeforeGuardedAdd(
                     "Block $domain?",
-                    "This blocks $domain across your browsers and in-app links.",
+                    "This blocks $domain in your browsers and app links.",
                     "Block",
                 ) {
                     onAddWebsite(domain)
@@ -453,7 +453,7 @@ fun BlocksScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Blocks app launch, Play Store installs & web versions",
+                                text = "Blocks opening the app, reinstalling it, and its website",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = FocusColors.TextSecondary,
                             )
@@ -571,7 +571,7 @@ fun BlocksScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Blocked in all browsers & in-app links (tap Rewire to unwind)",
+                                text = "Blocked in your browsers and app links. Tap Rewire to cut back gradually.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = FocusColors.TextSecondary,
                             )
@@ -626,9 +626,9 @@ fun BlocksScreen(
                                 BlockedTargetRow(
                                     title = target.value,
                                     subtitle = if (rewirePhase != null) {
-                                        "Rewire Mode (Phase $rewirePhase/4)"
+                                        "Rewire Mode (Step $rewirePhase of 4)"
                                     } else {
-                                        "All browsers & in-app links"
+                                        "Browsers and app links"
                                     },
                                     isStrictLockEnabled = uiState.isStrictLockEnabled,
                                     rewirePhase = rewirePhase,
@@ -637,7 +637,7 @@ fun BlocksScreen(
                                         if (enabling) {
                                             confirmBeforeGuardedAdd(
                                                 "Turn on Rewire Mode for ${target.value}?",
-                                                "This starts a 4-phase unwind for ${target.value}.",
+                                                "This starts a 4-step gradual cutback for ${target.value}.",
                                                 "Turn on",
                                             ) {
                                                 onToggleRewireDomain(target.value, true, false)
@@ -780,7 +780,7 @@ fun BlocksScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Block unlisted browsers so blocked sites stay blocked",
+                                text = "Block other browsers so blocked sites stay blocked",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = FocusColors.TextSecondary,
                             )
@@ -790,8 +790,8 @@ fun BlocksScreen(
                             onCheckedChange = { enable ->
                                 if (enable) {
                                     confirmBeforeGuardedAdd(
-                                        "Block unlisted browsers?",
-                                        "Browsers not on your covered list will be blocked so websites cannot be bypassed.",
+                                        "Block other browsers?",
+                                        "Browsers not on your list will be blocked so websites cannot slip through.",
                                         "Turn on",
                                     ) {
                                         onToggleBlockUnsupportedBrowsers(true, false)
@@ -929,7 +929,7 @@ fun BlocksScreen(
                                     ) {
                                         Icon(
                                             imageVector = if (uiState.isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
-                                            contentDescription = "Remove monitored app",
+                                            contentDescription = "Remove browser",
                                             tint = if (uiState.isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
                                         )
                                     }
@@ -1112,7 +1112,7 @@ private fun PickInstalledAppToBlockDialog(
         containerColor = FocusColors.SurfaceCard,
         title = {
             Text(
-                text = "Select App to Ban",
+                text = "Pick an App to Block",
                 color = FocusColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
             )
@@ -1120,7 +1120,7 @@ private fun PickInstalledAppToBlockDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Pick any installed app to block its launch, Play Store listing, and web domains.",
+                    text = "Pick any app on your phone to block opening it, reinstalling it, and visiting its website.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )

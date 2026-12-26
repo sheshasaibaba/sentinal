@@ -276,7 +276,7 @@ fun ShieldScreen(
             },
             text = {
                 Text(
-                    text = "This auto-engages Strict Lock during ${FocusScheduleEvaluator.formatWindow(schedule)}. Turning this schedule off while locked requires passing the Unlock Gauntlet. Are you sure?",
+                    text = "This turns Strict Lock on automatically during ${FocusScheduleEvaluator.formatWindow(schedule)}. Turning it off while locked requires the Unlock Gauntlet. Are you sure?",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -305,14 +305,14 @@ fun ShieldScreen(
             containerColor = FocusColors.SurfaceCard,
             title = {
                 Text(
-                    text = "Turn on Device Admin?",
+                    text = "Turn on Uninstall Guard?",
                     color = FocusColors.TextPrimary,
                     fontWeight = FontWeight.Bold,
                 )
             },
             text = {
                 Text(
-                    text = "Device Admin guards Sentinel against impulse uninstalls. Once turned on, deactivating it later requires passing the Unlock Gauntlet. Continue?",
+                    text = "Uninstall Guard (Device Admin) keeps Sentinel from being removed on impulse. Once turned on, turning it off later requires the Unlock Gauntlet. Continue?",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -399,10 +399,10 @@ fun ShieldScreen(
                             )
                             StatusPill(
                                 text = when {
-                                    isEffectivelyLocked && inTempUnlock -> "5m TEMP UNLOCK"
-                                    isManualLocked -> "STRICT LOCK ACTIVE"
-                                    uiState.activeScheduleName != null -> "${uiState.activeScheduleName.uppercase()} ACTIVE"
-                                    else -> "SHIELD STANDBY"
+                                    isEffectivelyLocked && inTempUnlock -> "5m UNLOCKED"
+                                    isManualLocked -> "STRICT LOCK ON"
+                                    uiState.activeScheduleName != null -> "${uiState.activeScheduleName.uppercase()} ON"
+                                    else -> "PAUSED"
                                 },
                                 accentColor = when {
                                     isEffectivelyLocked && inTempUnlock -> FocusColors.Amber
@@ -442,7 +442,7 @@ fun ShieldScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Sentinel Shield (Strict Lock)",
+                            text = "Strict Lock",
                             style = MaterialTheme.typography.titleSmall,
                             color = FocusColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
@@ -450,9 +450,9 @@ fun ShieldScreen(
                         Text(
                             text = if (isManualLocked) {
                                 if (uiState.permissions.isDeviceOwner) {
-                                    "Strict Lock is on. System-level uninstall lock is active."
+                                    "Strict Lock is on. Full uninstall lock is active."
                                 } else {
-                                    "Strict Lock is on. Your apps, websites, and Sentinel settings are guarded. Full system uninstall lock requires Device Owner setup."
+                                    "Strict Lock is on. Your apps, websites, and Sentinel settings are locked."
                                 }
                             } else if (!uiState.settings.hasCredentialsConfigured) {
                                 "Blocking is paused. Tap to set your password and pattern."
@@ -580,14 +580,14 @@ fun ShieldScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Private DNS is bypassing your extra blocker",
+                                    text = "Phone DNS setting is bypassing your extra blocker",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = FocusColors.Amber,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 val hostSuffix = uiState.permissions.privateDnsServerHost?.let { " ($it)" }.orEmpty()
                                 Text(
-                                    text = "Android Private DNS$hostSuffix or Chrome Secure DNS skips around Sentinel's extra blocker. Your browser blocker still works, or you can turn Private DNS off in Settings for full blocking.",
+                                    text = "Your phone's Private DNS$hostSuffix skips around the extra website blocker. Regular browser blocking still works, or you can turn Private DNS off in Settings.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -600,7 +600,7 @@ fun ShieldScreen(
                             border = BorderStroke(1.dp, FocusColors.Amber.copy(alpha = 0.6f)),
                         ) {
                             Text(
-                                text = "Open Network & Private DNS Settings",
+                                text = "Open Network Settings",
                                 color = FocusColors.Amber,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -677,8 +677,8 @@ fun ShieldScreen(
 
                             PermissionChecklistCard(
                                 icon = Icons.Default.AccessibilityNew,
-                                title = "Accessibility Service",
-                                subtitle = "Blocks apps, websites in browsers, Play Store, and Settings tampering",
+                                title = "App & Browser Guard",
+                                subtitle = "Blocks chosen apps, websites in browsers, and accidental settings changes",
                                 isGranted = uiState.permissions.accessibilityGranted,
                                 grantedLabel = "Active",
                                 missingLabel = "Required",
@@ -690,7 +690,7 @@ fun ShieldScreen(
                                 title = if (uiState.permissions.isDeviceOwner) {
                                     "Full Uninstall Lock"
                                 } else {
-                                    "Device Admin"
+                                    "Uninstall Guard"
                                 },
                                 subtitle = if (uiState.permissions.isDeviceOwner) {
                                     "Locks uninstall at the system level while Strict Lock is on"
@@ -746,14 +746,14 @@ fun ShieldScreen(
                                                 modifier = Modifier.size(18.dp),
                                             )
                                             Text(
-                                                text = "Backup DNS (optional)",
+                                                text = "Backup Internet Lookup (optional)",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = FocusColors.TextPrimary,
                                                 fontWeight = FontWeight.SemiBold,
                                             )
                                         }
                                         Text(
-                                            text = "Off by default so Sentinel only uses your Wi-Fi or mobile carrier DNS. Turn this on only if sites stop loading while the extra website blocker is on.",
+                                            text = "Off by default so Sentinel uses your normal Wi-Fi or mobile connection. Turn this on only if pages stop loading while the extra website blocker is on.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = FocusColors.TextSecondary,
                                         )
@@ -1187,12 +1187,12 @@ fun ShieldScreen(
             }
         }
 
-        // Recent Local Blocks (Collapsible, with count-preserving Clear Details action)
+        // Recent Blocks (Collapsible, with count-preserving Clear Details action)
         item(key = "recent_blocks") {
             Spacer(modifier = Modifier.height(4.dp))
             SectionHeader(
-                title = "Recent local blocks",
-                subtitle = "Stored only on your phone. Expand to view or clear details while keeping counts.",
+                title = "Recent Blocks",
+                subtitle = "Saved only on your phone. Open to view or clear names while keeping your totals.",
             )
         }
 
@@ -1217,7 +1217,7 @@ fun ShieldScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Recent local blocks",
+                                text = "Recent Blocks",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = FocusColors.TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
@@ -1265,7 +1265,7 @@ fun ShieldScreen(
                         ) {
                             if (uiState.recentBlockLogs.isEmpty()) {
                                 Text(
-                                    text = "No recent block details to show. Your block counts remain tracked above.",
+                                    text = "No recent block names to show. Your totals are still tracked above.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = FocusColors.TextMuted,
                                 )
@@ -1339,7 +1339,7 @@ fun ShieldScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Offline privacy promise, open-source credits, and thank-you notes",
+                            text = "Privacy promise, open-source credits, and app info",
                             style = MaterialTheme.typography.labelSmall,
                             color = FocusColors.TextSecondary,
                         )

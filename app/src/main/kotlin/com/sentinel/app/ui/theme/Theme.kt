@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.sentinel.app.core.data.model.ThemeMode
@@ -64,67 +65,78 @@ private val FocusShieldLightScheme = lightColorScheme(
 
 private val FocusShieldTypography = Typography(
     headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 26.sp,
-        lineHeight = 32.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-    ),
-    titleLarge = TextStyle(
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        lineHeight = 34.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.25).sp,
     ),
-    titleMedium = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.SemiBold,
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 22.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
         letterSpacing = (-0.15).sp,
     ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 20.sp,
+        lineHeight = 28.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 16.5.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+    ),
     titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 14.5.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 15.5.sp,
+        lineHeight = 23.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 14.5.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.sp,
     ),
-    bodyLarge = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    bodyMedium = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    bodySmall = TextStyle(
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
         fontSize = 12.5.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    labelLarge = TextStyle(
-        fontSize = 13.5.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
+        lineHeight = 17.sp,
+        fontWeight = FontWeight.Medium,
         letterSpacing = 0.1.sp,
     ),
-    labelMedium = TextStyle(
-        fontSize = 12.sp,
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 11.5.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.2.sp,
-    ),
-    labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.3.sp,
+        letterSpacing = 0.15.sp,
     ),
 )
 

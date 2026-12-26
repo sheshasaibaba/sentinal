@@ -160,9 +160,9 @@ class BlocksViewModel(
         viewModelScope.launch {
             val ok = blocklistRepository.addBlockedTarget(domain, BlockedTargetType.WEBSITE)
             feedbackFlow.value = if (ok) {
-                "Blocked \"$domain\" across all monitored browsers."
+                "Blocked \"$domain\" in your browsers."
             } else {
-                "Enter a valid domain (e.g. reddit.com or x.com)."
+                "Enter a valid website (like reddit.com or x.com)."
             }
         }
     }
@@ -184,9 +184,9 @@ class BlocksViewModel(
         viewModelScope.launch {
             settingsRepository.setBlockUnsupportedBrowsers(enabled)
             feedbackFlow.value = if (enabled) {
-                "Unlisted browsers will now be blocked."
+                "Other browsers will now be blocked."
             } else {
-                "Unlisted browser blocking turned off."
+                "Other browser blocking turned off."
             }
         }
     }
@@ -211,14 +211,14 @@ class BlocksViewModel(
     fun enableRewireForDomain(domain: String) {
         viewModelScope.launch {
             rewireRepository.enableForDomain(domain)
-            feedbackFlow.value = "Rewire Mode (Phase 1) enabled for \"$domain\"."
+            feedbackFlow.value = "Rewire Mode (Step 1) turned on for \"$domain\"."
         }
     }
 
     fun disableRewireForDomain(domain: String) {
         viewModelScope.launch {
             rewireRepository.disableTarget(RewireRepository.domainTargetId(domain))
-            feedbackFlow.value = "Switched \"$domain\" back to Hard Block."
+            feedbackFlow.value = "Switched \"$domain\" back to full block."
         }
     }
 

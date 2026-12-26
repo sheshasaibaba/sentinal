@@ -173,7 +173,7 @@ class MainActivity : ComponentActivity() {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Prevents impulsive uninstallation of Sentinel while Strict Anti-Tamper Lock is enabled.",
+                "Keeps Sentinel from being uninstalled on impulse while Strict Lock is on.",
             )
         }
         startActivity(intent)

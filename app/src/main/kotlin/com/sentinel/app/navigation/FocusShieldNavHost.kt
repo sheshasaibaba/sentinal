@@ -110,13 +110,13 @@ private sealed interface PendingGuardedAction {
         val packageName: String,
         val appName: String,
     ) : PendingGuardedAction {
-        override val description: String = "Disable Rewire Mode for $appName"
+        override val description: String = "Turn off Rewire Mode for $appName"
     }
 
     data class DisableRewireDomain(
         val domain: String,
     ) : PendingGuardedAction {
-        override val description: String = "Disable Rewire Mode for $domain"
+        override val description: String = "Turn off Rewire Mode for $domain"
     }
 
     data class DeleteBlockedTarget(
@@ -133,7 +133,7 @@ private sealed interface PendingGuardedAction {
     }
 
     data object ManageDeviceAdmin : PendingGuardedAction {
-        override val description: String = "Deactivate Device Admin protection"
+        override val description: String = "Turn off Uninstall Guard"
     }
 
     data class RemoveCustomBrowser(
@@ -144,7 +144,7 @@ private sealed interface PendingGuardedAction {
     }
 
     data object DisableBlockUnsupportedBrowsers : PendingGuardedAction {
-        override val description: String = "Allow unlisted browsers"
+        override val description: String = "Allow other browsers"
     }
 
     data object DisableAdultContentBlock : PendingGuardedAction {
