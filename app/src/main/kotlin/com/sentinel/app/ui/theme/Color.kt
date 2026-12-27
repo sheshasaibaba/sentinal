@@ -1,6 +1,7 @@
 package com.sentinel.app.ui.theme
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ val LightFocusPalette = FocusPalette(
     cyan = Color(0xFF0891B2),
 )
 
+@Stable
 object FocusColors {
     private var palette by mutableStateOf(DarkFocusPalette)
 

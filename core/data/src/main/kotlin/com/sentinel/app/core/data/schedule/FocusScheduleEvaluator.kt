@@ -48,11 +48,6 @@ object FocusScheduleEvaluator {
         now: LocalDateTime = LocalDateTime.now(),
     ): FocusSchedule? = schedules.firstOrNull { isActive(it, now) }
 
-    fun isAnyScheduleActive(
-        schedules: List<FocusSchedule>,
-        now: LocalDateTime = LocalDateTime.now(),
-    ): Boolean = activeSchedule(schedules, now) != null
-
     fun formatWindow(schedule: FocusSchedule): String {
         val start = "%02d:%02d".format(Locale.US, schedule.startHour, schedule.startMinute)
         val end = "%02d:%02d".format(Locale.US, schedule.endHour, schedule.endMinute)

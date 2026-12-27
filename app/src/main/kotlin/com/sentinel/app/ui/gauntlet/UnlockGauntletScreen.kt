@@ -97,7 +97,7 @@ import kotlin.random.asKotlinRandom
 private const val MAX_FAILED_ATTEMPTS_BEFORE_LOCKOUT = 5
 private const val LOCKOUT_MS = 30_000L
 
-enum class EasyChallenge { TACTILE_BLOCK_SLIDE, MEMORY_MATCH, SCHULTE_GRID }
+enum class EasyChallenge { TACTILE_BLOCK_SLIDE, MEMORY_MATCH, SCHULTE_GRID, STROOP_CONFLICT }
 enum class MediumChallenge { TRAFFIC_UNBLOCK, NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, MINI_SUDOKU }
 enum class HardChallenge { NEON_PULSE_LOCK, NEON_SYNTH_PAD, TILE_2048, TRAFFIC_UNBLOCK }
 
@@ -750,6 +750,7 @@ private fun EasyTierGameStep(
                         EasyChallenge.TACTILE_BLOCK_SLIDE -> "Step $layerNumber: Sliding puzzle"
                         EasyChallenge.MEMORY_MATCH -> "Step $layerNumber: Memory match"
                         EasyChallenge.SCHULTE_GRID -> "Step $layerNumber: 1-to-25 number grid"
+                        EasyChallenge.STROOP_CONFLICT -> "Step $layerNumber: Color focus match"
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = FocusColors.TextPrimary,
@@ -762,6 +763,7 @@ private fun EasyTierGameStep(
                 EasyChallenge.TACTILE_BLOCK_SLIDE -> TactileBlockSlideGame(onSolved = onSuccess)
                 EasyChallenge.MEMORY_MATCH -> MemoryMatchGame(onCompleted = onSuccess)
                 EasyChallenge.SCHULTE_GRID -> SchulteGridGame(onCompleted = onSuccess)
+                EasyChallenge.STROOP_CONFLICT -> StroopConflictGame(onCompleted = onSuccess)
             }
         }
     }

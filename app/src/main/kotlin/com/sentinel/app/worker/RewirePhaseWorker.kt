@@ -1,6 +1,7 @@
 package com.sentinel.app.worker
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -32,7 +33,11 @@ class RewirePhaseWorker(
         private const val UNIQUE_WORK_NAME = "sentinel_rewire_daily_phase_eval"
 
         fun scheduleDaily(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiresBatteryNotLow(true)
+                .build()
             val request = PeriodicWorkRequestBuilder<RewirePhaseWorker>(24, TimeUnit.HOURS)
+                .setConstraints(constraints)
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 UNIQUE_WORK_NAME,

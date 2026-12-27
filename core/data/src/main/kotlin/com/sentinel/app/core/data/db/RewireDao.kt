@@ -30,14 +30,8 @@ interface RewireDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBypassLog(log: RewireBypassLogEntity)
 
-    @Query("SELECT * FROM rewire_bypass_logs ORDER BY timestampEpochMs DESC LIMIT :limit")
-    fun observeRecentBypassLogs(limit: Int = 50): Flow<List<RewireBypassLogEntity>>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSnapshot(snapshot: RewirePolicySnapshotEntity)
-
-    @Query("SELECT * FROM rewire_policy_snapshots")
-    suspend fun getAllSnapshots(): List<RewirePolicySnapshotEntity>
 
     @Query("DELETE FROM rewire_policy_snapshots WHERE targetId = :targetId")
     suspend fun deleteSnapshot(targetId: String)

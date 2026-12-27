@@ -51,8 +51,10 @@ class AppContainer(context: Context) {
             }
         }
 
-        // Schedule daily Rewire Mode phase transition evaluation.
-        RewirePhaseWorker.scheduleDaily(appContext)
+        // Schedule daily Rewire Mode phase evaluation off the main thread.
+        appScope.launch {
+            RewirePhaseWorker.scheduleDaily(appContext)
+        }
 
         // Keep BlockerRuntimeBridge.latestSettings hot so services, receivers, and overlays
         // have an immediate consistent snapshot without waiting on a fresh DataStore read.

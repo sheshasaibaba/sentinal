@@ -248,7 +248,7 @@ class BlockerAccessibilityService : AccessibilityService() {
 
         // Rewire Mode runs on its own, whether Strict Lock is on or off.
         val rewireSchedules = BlockerRuntimeBridge.latestRewireSchedules.get()
-        if (!isSettingsPkg && rewireSchedules.isNotEmpty()) {
+        if (!isSettingsPkg && rewireSchedules.isNotEmpty() && rewireSchedules.any { it.packageName == pkg }) {
             val nowMs = System.currentTimeMillis()
             val localTime = LocalTime.now()
             val minuteOfDay = localTime.hour * 60 + localTime.minute

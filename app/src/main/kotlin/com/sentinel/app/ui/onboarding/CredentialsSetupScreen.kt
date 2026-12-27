@@ -3,6 +3,7 @@ package com.sentinel.app.ui.onboarding
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,7 @@ import com.sentinel.app.ui.theme.FocusColors
 import com.sentinel.app.ui.theme.GradientButton
 import com.sentinel.app.ui.theme.ShadcnCard
 import com.sentinel.app.ui.theme.StatusPill
+import com.sentinel.app.util.findActivity
 
 /**
  * Dedicated full-screen Password + Pattern + Copyable Recovery Passcode setup flow.
@@ -65,13 +68,20 @@ fun CredentialsSetupScreen(
     onCancel: () -> Unit,
     onCompleted: (password: String, pattern: List<Int>, recoveryKey: String) -> Unit,
 ) {
-    // Preserve step & recovery key across rotation; keep plaintext credentials memory-only.
+    // Preserve step across rotation; keep plaintext credentials and recovery key memory-only.
     var step by rememberSaveable { mutableIntStateOf(1) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var firstPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
     var confirmedPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
-    val recoveryKey = rememberSaveable { RecoveryKeyGenerator.generate() }
+    val recoveryKey = remember { RecoveryKeyGenerator.generate() }
+
+    val context = LocalContext.current
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
 
     BackHandler {
         when (step) {

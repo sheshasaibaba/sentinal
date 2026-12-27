@@ -122,10 +122,14 @@ class BlockedOverlayActivity : ComponentActivity() {
     }
 
     private fun openWebFallback(url: String) {
-        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val uri = runCatching { Uri.parse(url) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase()
+        if (uri != null && (scheme == "https" || scheme == "http")) {
+            val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { startActivity(viewIntent) }
         }
-        runCatching { startActivity(viewIntent) }
         finish()
     }
 

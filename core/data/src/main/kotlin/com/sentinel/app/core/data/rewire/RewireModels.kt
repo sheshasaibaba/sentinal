@@ -148,16 +148,3 @@ data class RewireDecision(
     val passesRemaining: Int = 0,
     val allowSlip: Boolean = true,
 )
-
-/**
- * Logged bypass or pass event (non-punitive).
- */
-data class RewireBypassEvent(
-    val targetId: String,
-    val phase: RewirePhase,
-    val reason: String,
-    val intentionText: String,
-    val isPass: Boolean,
-    val heldPhase48h: Boolean,
-    val timestampEpochMs: Long,
-)

@@ -40,10 +40,6 @@ class InstalledAppsProvider(private val context: Context) {
     private var cachedApps: List<InstalledAppInfo>? = null
     private val iconCache = LruCache<String, ImageBitmap>(64)
 
-    fun invalidate() {
-        cachedApps = null
-    }
-
     suspend fun loadLaunchableApps(forceRefresh: Boolean = false): List<InstalledAppInfo> {
         if (!forceRefresh) {
             cachedApps?.let { return it }

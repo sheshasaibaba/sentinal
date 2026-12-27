@@ -3,6 +3,7 @@ package com.sentinel.app.ui.onboarding
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +65,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +105,7 @@ import com.sentinel.app.ui.theme.ShadcnCard
 import com.sentinel.app.ui.theme.StatusPill
 import com.sentinel.app.ui.theme.TabularNumStyle
 import com.sentinel.app.util.MotivationNotifier
+import com.sentinel.app.util.findActivity
 
 /**
  * Clean, non-bloated 5-page onboarding flow:
@@ -122,16 +125,28 @@ fun OnboardingFlowScreen(
     ) -> Unit,
 ) {
     val context = LocalContext.current
-    // Preserve non-secret navigation state and recovery key across rotation / permission dialogs.
-    // Plaintext password/pattern stay in memory-only `remember` (never persisted to savedInstanceState).
+    // Preserve non-secret navigation state across rotation; keep credentials and recovery key memory-only.
     var page by rememberSaveable { mutableIntStateOf(1) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var firstPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
     var confirmedPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
-    val recoveryKey = rememberSaveable { RecoveryKeyGenerator.generate() }
+    val recoveryKey = remember { RecoveryKeyGenerator.generate() }
     var skippedCredentials by rememberSaveable { mutableStateOf(false) }
     var includeSudokuChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+
+    val isSensitivePage = page in 3..5
+    DisposableEffect(context, isSensitivePage) {
+        val window = context.findActivity()?.window
+        if (isSensitivePage) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (isSensitivePage) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
 
     val finishOnboarding: () -> Unit = {
         MotivationNotifier.sendOnboardingBriefing(context)

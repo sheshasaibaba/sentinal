@@ -154,15 +154,24 @@ fun ShieldScreen(
         }.getOrNull().orEmpty().ifBlank { "1.3.0" }
     }
 
-    // Live tick while ShieldScreen is visible and a temp unlock or schedule is active so status
-    // badges update automatically without requiring a manual tab switch or resume.
+    // Refresh status badges only when a temp unlock expires or at the next minute boundary
+    // when a schedule is enabled, avoiding periodic 15-second full-screen recompositions.
     var liveTick by remember { mutableLongStateOf(0L) }
-    val hasActiveScheduleOrTempUnlock = uiState.settings.schedules.any { it.enabled } ||
-        uiState.settings.isInTemporaryUnlockWindow()
-    LaunchedEffect(hasActiveScheduleOrTempUnlock) {
-        if (!hasActiveScheduleOrTempUnlock) return@LaunchedEffect
+    val tempUnlockUntil = uiState.settings.temporaryUnlockUntilElapsedMs
+    val hasEnabledSchedule = uiState.settings.schedules.any { it.enabled }
+    LaunchedEffect(tempUnlockUntil, hasEnabledSchedule) {
         while (true) {
-            kotlinx.coroutines.delay(15_000L)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val tempRemainingMs = if (tempUnlockUntil > nowElapsed) tempUnlockUntil - nowElapsed else null
+            val nextDelayMs = when {
+                tempRemainingMs != null -> (tempRemainingMs + 250L).coerceAtMost(60_000L)
+                hasEnabledSchedule -> {
+                    val nowEpoch = System.currentTimeMillis()
+                    (60_000L - (nowEpoch % 60_000L)) + 250L
+                }
+                else -> break
+            }
+            kotlinx.coroutines.delay(nextDelayMs)
             liveTick += 1L
         }
     }

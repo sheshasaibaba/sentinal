@@ -528,13 +528,11 @@ fun BlocksScreen(
                     )
 
                     AnimatedVisibility(visible = appsListExpanded && uiState.uninstalledApps.isNotEmpty()) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp),
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(uiState.uninstalledApps, key = { "app_${it.id}" }) { target ->
+                            for (target in uiState.uninstalledApps) {
                                 val derived = remember(target.value) {
                                     DefaultBlockRules.deriveDomainsForAppName(target.value).take(2).joinToString(", ")
                                 }
@@ -615,13 +613,11 @@ fun BlocksScreen(
                     )
 
                     AnimatedVisibility(visible = websitesListExpanded && uiState.websites.isNotEmpty()) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp),
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(uiState.websites, key = { "site_${it.id}" }) { target ->
+                            for (target in uiState.websites) {
                                 val rewirePhase = uiState.rewireDomainPhases[target.value.trim().lowercase()]
                                 BlockedTargetRow(
                                     title = target.value,
@@ -840,13 +836,11 @@ fun BlocksScreen(
                     )
 
                     AnimatedVisibility(visible = browsersListExpanded && totalBrowsersCount > 0) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp),
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(uiState.detectedBrowsers, key = { "browser_${it.packageName}" }) { browser ->
+                            for (browser in uiState.detectedBrowsers) {
                                 val isMonitored = browser.isBuiltInSupported ||
                                     browser.packageName in uiState.customBrowserPackages
                                 Row(
@@ -891,7 +885,7 @@ fun BlocksScreen(
                                 }
                             }
 
-                            items(extraMonitoredPkgs, key = { "extra_browser_$it" }) { pkg ->
+                            for (pkg in extraMonitoredPkgs) {
                                 val label = installedApps.firstOrNull { it.first == pkg }?.second ?: pkg
                                 Row(
                                     modifier = Modifier

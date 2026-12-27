@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.sentinel.app.core.data.model.BlockLogEntry
 import com.sentinel.app.core.data.model.FocusSchedule
 import com.sentinel.app.core.data.model.FocusShieldSettings
-import com.sentinel.app.core.data.model.ResistedTargetStat
 import com.sentinel.app.core.data.model.ThemeMode
 import com.sentinel.app.core.data.repository.BlocklistRepository
 import com.sentinel.app.core.data.repository.RewireRepository
@@ -38,7 +37,6 @@ data class ShieldUiState(
     val totalActiveRules: Int = 0,
     val focusStreakDays: Int = 0,
     val activeScheduleName: String? = null,
-    val mostResistedTargets: List<ResistedTargetStat> = emptyList(),
     val recentBlockLogs: List<BlockLogEntry> = emptyList(),
     val activeRewireCount: Int = 0,
     val activeRewireMaxPhase: Int = 0,
@@ -75,14 +73,6 @@ class ShieldViewModel(
         blocklistRepository.observeAppBlockCountSince((todayStart - SEVEN_DAYS_MS).coerceAtLeast(0L))
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val mostResistedFlow = startOfDayFlow.flatMapLatest { todayStart ->
-        blocklistRepository.observeMostResistedTargets(
-            sinceEpochMs = (todayStart - SEVEN_DAYS_MS).coerceAtLeast(0L),
-            limit = 4,
-        )
-    }
-
     val uiState: StateFlow<ShieldUiState> = combine(
         settingsRepository.settings,
         systemPermissionsFlow,
@@ -91,7 +81,6 @@ class ShieldViewModel(
         todayBlockCountFlow,
         weeklyBlockCountFlow,
         blocklistRepository.observeAllBlockedTargets(),
-        mostResistedFlow,
         blocklistRepository.observeRecentLogs(limit = 10),
         rewireRepository.enabledSchedules,
         weeklyWebsiteBlockCountFlow,
@@ -106,13 +95,11 @@ class ShieldViewModel(
         val weeklyCount = values[5] as Int
         val targets = values[6] as List<*>
         @Suppress("UNCHECKED_CAST")
-        val resisted = values[7] as List<ResistedTargetStat>
+        val recentLogs = values[7] as List<BlockLogEntry>
         @Suppress("UNCHECKED_CAST")
-        val recentLogs = values[8] as List<BlockLogEntry>
-        @Suppress("UNCHECKED_CAST")
-        val rewireSchedules = values[9] as List<RewireSchedule>
-        val weeklyWebCount = values[10] as Int
-        val weeklyAppCount = values[11] as Int
+        val rewireSchedules = values[8] as List<RewireSchedule>
+        val weeklyWebCount = values[9] as Int
+        val weeklyAppCount = values[10] as Int
 
         ShieldUiState(
             isSettingsLoaded = true,
@@ -128,7 +115,6 @@ class ShieldViewModel(
             totalActiveRules = targets.size,
             focusStreakDays = settings.focusStreakDays(),
             activeScheduleName = settings.activeSchedule()?.name,
-            mostResistedTargets = resisted,
             recentBlockLogs = recentLogs,
             activeRewireCount = rewireSchedules.size,
             activeRewireMaxPhase = rewireSchedules.maxOfOrNull { it.phase.level } ?: 0,
@@ -166,13 +152,6 @@ class ShieldViewModel(
     fun saveCredentials(password: String, pattern: List<Int>, recoveryKey: String? = null) {
         viewModelScope.launch {
             settingsRepository.saveCredentials(password, pattern, recoveryKey)
-        }
-    }
-
-    fun saveCredentialsAndEnableLock(password: String, pattern: List<Int>, recoveryKey: String? = null) {
-        viewModelScope.launch {
-            settingsRepository.saveCredentials(password, pattern, recoveryKey)
-            settingsRepository.setStrictLockEnabled(true)
         }
     }
 
@@ -233,12 +212,6 @@ class ShieldViewModel(
     fun grantTemporaryUnlockWindow() {
         viewModelScope.launch {
             settingsRepository.grantTemporaryUnlockWindow()
-        }
-    }
-
-    fun recordGauntletLockout(untilElapsedMs: Long) {
-        viewModelScope.launch {
-            settingsRepository.setGauntletLockedUntil(untilElapsedMs)
         }
     }
 
