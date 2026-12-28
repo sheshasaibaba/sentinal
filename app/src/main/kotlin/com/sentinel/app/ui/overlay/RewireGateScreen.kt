@@ -94,9 +94,9 @@ fun RewireGateScreen(
     }
 
     val badgeLabel = when (state) {
-        RewireState.FRICTION_GATE -> "REWIRE · PHASE ${phase.level} PAUSE"
-        RewireState.WEB_ONLY_WINDOW -> "REWIRE · PHASE ${phase.level} WEB WINDOW"
-        RewireState.COOLDOWN -> "REWIRE · PHASE ${phase.level} COOLDOWN"
+        RewireState.FRICTION_GATE -> "REWIRE · STEP ${phase.level} PAUSE"
+        RewireState.WEB_ONLY_WINDOW -> "REWIRE · STEP ${phase.level} WEB WINDOW"
+        RewireState.COOLDOWN -> "REWIRE · STEP ${phase.level} BREAK"
         else -> "REWIRE MODE"
     }
 
@@ -155,7 +155,7 @@ fun RewireGateScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "Cooldown: %02d:%02d".format(mins, secs),
+                                text = "Wait time: %02d:%02d".format(mins, secs),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = FocusColors.Amber,
                                 fontWeight = FontWeight.Bold,
@@ -268,7 +268,7 @@ fun RewireGateScreen(
                                 onCheckedChange = { holdPhase48h = it },
                             )
                             Text(
-                                text = "Hold Phase ${phase.level} for 48h on slip (no reset)",
+                                text = "Stay on Step ${phase.level} for 48h (no reset)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FocusColors.TextSecondary,
                             )
@@ -282,7 +282,7 @@ fun RewireGateScreen(
                             border = BorderStroke(1.dp, FocusColors.HairlineBorder),
                         ) {
                             Text(
-                                text = "Log Slip & Continue",
+                                text = "Continue Anyway",
                                 color = FocusColors.TextSecondary,
                             )
                         }

@@ -383,7 +383,7 @@ fun UnlockGauntletScreen(
                         errorMessage = errorMessage,
                         onError = {
                             registerFailure()
-                            hardReset("Captcha mismatch. Restarting from Layer 1.")
+                            hardReset("Code did not match. Restarting from Step 1.")
                         },
                         onSuccess = {
                             errorMessage = null
@@ -685,7 +685,7 @@ private fun LayerCaptchaStep(
                         answer = ""
                     },
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh captcha", tint = FocusColors.Indigo)
+                    Icon(Icons.Default.Refresh, contentDescription = "New code", tint = FocusColors.Indigo)
                 }
             }
 
@@ -699,7 +699,7 @@ private fun LayerCaptchaStep(
                     autoCorrectEnabled = false,
                     imeAction = ImeAction.Done,
                 ),
-                label = { Text("Enter captcha code", color = FocusColors.TextSecondary) },
+                label = { Text("Enter the code above", color = FocusColors.TextSecondary) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -718,7 +718,7 @@ private fun LayerCaptchaStep(
                     if (answer.trim().equals(code, ignoreCase = true)) {
                         onSuccess()
                     } else {
-                        onError("Captcha mismatch. Regenerating challenge.")
+                        onError("Code did not match. Try the new code.")
                         seed = secureRandom.nextInt()
                         code = CaptchaGenerator.generateCode(random = secureRandom)
                         answer = ""
@@ -726,7 +726,7 @@ private fun LayerCaptchaStep(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Verify Captcha", fontWeight = FontWeight.SemiBold)
+                Text("Check Code", fontWeight = FontWeight.SemiBold)
             }
         }
     }

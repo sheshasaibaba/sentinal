@@ -166,7 +166,7 @@ class FocusVpnService : VpnService() {
         }
 
         val builder = Builder()
-            .setSession("Sentinel Local DNS")
+            .setSession("Sentinel Extra Blocker")
             .setMtu(VPN_MTU)
             .setBlocking(true)
             .addAddress(VPN_ADDRESS, 32)
@@ -453,10 +453,10 @@ class FocusVpnService : VpnService() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Sentinel Local DNS",
+            "Sentinel Extra Blocker",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Persistent notification while on-device DNS filtering is active."
+            description = "Shows while Sentinel's extra website blocker is running on your phone."
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)

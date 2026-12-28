@@ -103,14 +103,14 @@ object PolicyEvaluator {
                         targetId = schedule.targetId,
                         state = RewireState.HARD_BLOCK,
                         phase = schedule.phase,
-                        reason = "Phase 1 quiet hours active.",
+                        reason = "Step 1 quiet hours are active.",
                     )
                 } else {
                     RewireDecision(
                         targetId = schedule.targetId,
                         state = RewireState.ALLOWED,
                         phase = schedule.phase,
-                        reason = "Phase 1 web access allowed outside quiet hours.",
+                        reason = "Step 1 web access is open outside quiet hours.",
                     )
                 }
             }
@@ -120,7 +120,7 @@ object PolicyEvaluator {
                         targetId = schedule.targetId,
                         state = RewireState.WEB_ONLY_WINDOW,
                         phase = schedule.phase,
-                        reason = "Phase 2 scheduled web window active.",
+                        reason = "Step 2 scheduled web window is open.",
                         webFallbackUrl = schedule.primaryWebUrl(),
                     )
                 } else {
@@ -128,7 +128,7 @@ object PolicyEvaluator {
                         targetId = schedule.targetId,
                         state = RewireState.HARD_BLOCK,
                         phase = schedule.phase,
-                        reason = "Phase 2 web access is outside your scheduled window.",
+                        reason = "Step 2 web access is outside your scheduled hours.",
                     )
                 }
             }
@@ -139,20 +139,20 @@ object PolicyEvaluator {
                         targetId = schedule.targetId,
                         state = RewireState.COOLDOWN,
                         phase = schedule.phase,
-                        reason = "Phase 3 post-exit cooldown active.",
+                        reason = "Step 3 short break is active.",
                         cooldownRemainingSeconds = cooldownRemainingSec,
                     )
                     inAllowedWindow -> RewireDecision(
                         targetId = schedule.targetId,
                         state = RewireState.ALLOWED,
                         phase = schedule.phase,
-                        reason = "Phase 3 short window active.",
+                        reason = "Step 3 short window is open.",
                     )
                     else -> RewireDecision(
                         targetId = schedule.targetId,
                         state = RewireState.HARD_BLOCK,
                         phase = schedule.phase,
-                        reason = "Phase 3 web access is outside your short window.",
+                        reason = "Step 3 web access is outside your short window.",
                     )
                 }
             }
@@ -162,14 +162,14 @@ object PolicyEvaluator {
                         targetId = schedule.targetId,
                         state = RewireState.ALLOWED,
                         phase = schedule.phase,
-                        reason = "Phase 4 office hours active.",
+                        reason = "Step 4 open hours are active.",
                     )
                 } else {
                     RewireDecision(
                         targetId = schedule.targetId,
                         state = RewireState.HARD_BLOCK,
                         phase = schedule.phase,
-                        reason = "Phase 4 default hard block active.",
+                        reason = "Step 4 full block is active.",
                         passesRemaining = schedule.dailyPassesRemaining,
                     )
                 }
@@ -202,7 +202,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.FRICTION_GATE,
                 phase = RewirePhase.PHASE_1,
-                reason = "Phase 1 mindful pause (${schedule.openCountToday}/${schedule.dailyOpenCap} opens today).",
+                reason = "Step 1 pause (${schedule.openCountToday}/${schedule.dailyOpenCap} opens today).",
                 countdownSeconds = PHASE_1_COUNTDOWN_SEC,
                 webFallbackUrl = schedule.primaryWebUrl(),
             )
@@ -218,7 +218,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.WEB_ONLY_WINDOW,
                 phase = RewirePhase.PHASE_2,
-                reason = "Phase 2: App is paused. Use the web version during this scheduled window.",
+                reason = "Step 2: App is paused. Use the web version during these scheduled hours.",
                 countdownSeconds = PHASE_2_COUNTDOWN_SEC,
                 webFallbackUrl = schedule.primaryWebUrl(),
             )
@@ -227,7 +227,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.HARD_BLOCK,
                 phase = RewirePhase.PHASE_2,
-                reason = "Phase 2: Blocked outside your scheduled windows.",
+                reason = "Step 2: Blocked outside your scheduled hours.",
                 webFallbackUrl = schedule.primaryWebUrl(),
             )
         }
@@ -244,7 +244,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.COOLDOWN,
                 phase = RewirePhase.PHASE_3,
-                reason = "Phase 3 cooldown: give your brain a breather before re-entering.",
+                reason = "Step 3 break: take a moment before opening again.",
                 cooldownRemainingSeconds = cooldownRemainingSec,
                 webFallbackUrl = schedule.primaryWebUrl(),
             )
@@ -254,7 +254,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.FRICTION_GATE,
                 phase = RewirePhase.PHASE_3,
-                reason = "Phase 3 short window (${schedule.sessionCapMinutes}m session cap). Set your intention.",
+                reason = "Step 3 short window (${schedule.sessionCapMinutes}m limit). Set your reason to open.",
                 countdownSeconds = PHASE_3_COUNTDOWN_SEC,
                 webFallbackUrl = schedule.primaryWebUrl(),
             )
@@ -263,7 +263,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.HARD_BLOCK,
                 phase = RewirePhase.PHASE_3,
-                reason = "Phase 3: Blocked outside your short focus windows.",
+                reason = "Step 3: Blocked outside your short focus windows.",
             )
         }
     }
@@ -277,7 +277,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.FRICTION_GATE,
                 phase = RewirePhase.PHASE_4,
-                reason = "Phase 4 office hours active. Confirm your intention to continue.",
+                reason = "Step 4 open hours are active. Confirm why you are opening it.",
                 countdownSeconds = PHASE_4_COUNTDOWN_SEC,
                 passesRemaining = schedule.dailyPassesRemaining,
             )
@@ -285,7 +285,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.FRICTION_GATE,
                 phase = RewirePhase.PHASE_4,
-                reason = "Phase 4 default block. Use a limited pass (${schedule.dailyPassesRemaining} left) or back out.",
+                reason = "Step 4 block. Use a daily pass (${schedule.dailyPassesRemaining} left) or go back.",
                 countdownSeconds = PHASE_4_COUNTDOWN_SEC,
                 passesRemaining = schedule.dailyPassesRemaining,
             )
@@ -293,7 +293,7 @@ object PolicyEvaluator {
                 targetId = schedule.targetId,
                 state = RewireState.HARD_BLOCK,
                 phase = RewirePhase.PHASE_4,
-                reason = "Phase 4 hard block active. No passes remaining today.",
+                reason = "Step 4 full block is active. No passes left today.",
                 passesRemaining = 0,
             )
         }

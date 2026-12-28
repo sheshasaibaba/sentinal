@@ -237,7 +237,7 @@ fun ShieldScreen(
             },
             text = {
                 Text(
-                    text = "This removes site and app names from Recent local blocks and Most-Resisted This Week. Your daily and 7-day block counts stay intact.",
+                    text = "This clears site and app names from Recent Blocks. Your daily and 7-day totals stay saved.",
                     style = MaterialTheme.typography.bodySmall,
                     color = FocusColors.TextSecondary,
                 )
@@ -523,7 +523,7 @@ fun ShieldScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "Turn on both Device Admin and Accessibility so Sentinel can guard your settings while Strict Lock is on.",
+                                    text = "Turn on both Uninstall Guard and App & Browser Guard so Sentinel can protect your settings while Strict Lock is on.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -541,7 +541,7 @@ fun ShieldScreen(
                                     border = BorderStroke(1.dp, FocusColors.Rose.copy(alpha = 0.65f)),
                                 ) {
                                     Text(
-                                        text = "Enable Device Admin",
+                                        text = "Turn on Uninstall Guard",
                                         color = FocusColors.Rose,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
@@ -556,7 +556,7 @@ fun ShieldScreen(
                                     border = BorderStroke(1.dp, FocusColors.Rose.copy(alpha = 0.65f)),
                                 ) {
                                     Text(
-                                        text = "Enable Accessibility",
+                                        text = "Turn on App & Browser Guard",
                                         color = FocusColors.Rose,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
@@ -977,7 +977,7 @@ fun ShieldScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "${uiState.weeklyBlockCount} impulses resisted in the last 7 days",
+                                    text = "${uiState.weeklyBlockCount} distractions blocked in the last 7 days",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = FocusColors.TextSecondary,
                                 )
@@ -1415,7 +1415,7 @@ private fun MissingPermissionsRequiredDialog(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.7f)),
                     ) {
-                        Text("Enable Accessibility Service", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+                        Text("Turn on App & Browser Guard", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (!deviceAdminGranted) {
@@ -1425,7 +1425,7 @@ private fun MissingPermissionsRequiredDialog(
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.7f)),
                     ) {
-                        Text("Enable Device Admin", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
+                        Text("Turn on Uninstall Guard", color = FocusColors.Indigo, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
