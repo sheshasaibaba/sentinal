@@ -139,8 +139,12 @@ class FocusShieldGauntletLogicTest {
 
         // 50 consecutive gauntlet lineups: all 4 game slots are distinct and never repeat Layer 2 or Layer 8 back-to-back
         var prev: GauntletGameLineup? = null
+        var sawStroop = false
         repeat(50) {
             val lineup = GauntletGameLineup.random(previous = prev)
+            if (lineup.layer2Easy == com.sentinel.app.ui.gauntlet.EasyChallenge.STROOP_CONFLICT) {
+                sawStroop = true
+            }
             val names = setOf(
                 lineup.layer2Easy.name,
                 lineup.layer4Medium.name,
@@ -148,12 +152,13 @@ class FocusShieldGauntletLogicTest {
                 lineup.layer8Hard.name,
             )
             assertEquals(4, names.size, "Expected 4 distinct games in $lineup")
-            if (prev != null) {
-                assertFalse(lineup.layer2Easy == prev!!.layer2Easy, "Layer 2 repeated back-to-back")
-                assertFalse(lineup.layer8Hard == prev!!.layer8Hard, "Layer 8 repeated back-to-back")
+            prev?.let { previous ->
+                assertFalse(lineup.layer2Easy == previous.layer2Easy, "Layer 2 repeated back-to-back")
+                assertFalse(lineup.layer8Hard == previous.layer8Hard, "Layer 8 repeated back-to-back")
             }
             prev = lineup
         }
+        assertTrue(sawStroop, "Expected StroopConflictGame to appear in Layer 2 easy pool")
     }
 
     @Test
