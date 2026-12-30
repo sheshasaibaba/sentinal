@@ -164,6 +164,31 @@ fun FocusShieldNavHost(
 ) {
     val shieldState by shieldViewModel.uiState.collectAsStateWithLifecycle()
 
+    if (!shieldState.isSettingsLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(FocusColors.Canvas),
+        )
+        return
+    }
+
+    if (!shieldState.settings.onboardingCompleted) {
+        OnboardingFlowScreen(
+            onComplete = { password, pattern, recoveryKey, includeSudoku ->
+                shieldViewModel.completeOnboarding(
+                    masterPassword = password,
+                    unlockPattern = pattern,
+                    recoveryKey = recoveryKey,
+                    includeSudokuInGauntlet = includeSudoku,
+                )
+            },
+        )
+        return
+    }
+
+    // Defer AppsViewModel and BlocksViewModel until onboarding is done so cold start
+    // on loading/onboarding never triggers PackageManager or browser scans.
     val appsFactory = remember(container) {
         AppsViewModel.Factory(
             blocklistRepository = container.blocklistRepository,

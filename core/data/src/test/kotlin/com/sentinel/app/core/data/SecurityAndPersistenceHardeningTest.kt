@@ -18,6 +18,7 @@ import com.sentinel.app.core.data.db.ResistedTargetRow
 import com.sentinel.app.core.data.model.BlockSource
 import com.sentinel.app.core.data.model.BlockedTargetType
 import com.sentinel.app.core.data.model.FocusSchedule
+import com.sentinel.app.core.data.model.ThemeMode
 import com.sentinel.app.core.data.repository.RoomBlocklistRepository
 import com.sentinel.app.core.data.schedule.FocusScheduleEvaluator
 import com.sentinel.app.core.data.security.SecretHasher
@@ -171,6 +172,23 @@ class SecurityAndPersistenceHardeningTest {
 
         settingsStore.setAllowPublicDnsFallback(false)
         assertFalse(settingsStore.settings.first().allowPublicDnsFallback)
+    }
+
+    @Test
+    fun `themeMode defaults to DARK and persists LIGHT and SYSTEM choices`(@TempDir tempDir: Path) = runTest {
+        val file = File(tempDir.toFile(), "focus_shield_theme_pref.preferences_pb")
+        val backingStore = PreferenceDataStoreFactory.create(
+            scope = backgroundScope,
+            produceFile = { file },
+        )
+        val settingsStore = SettingsDataStore(backingStore)
+        assertEquals(ThemeMode.DARK, settingsStore.settings.first().themeMode)
+
+        settingsStore.setThemeMode(ThemeMode.LIGHT)
+        assertEquals(ThemeMode.LIGHT, settingsStore.settings.first().themeMode)
+
+        settingsStore.setThemeMode(ThemeMode.SYSTEM)
+        assertEquals(ThemeMode.SYSTEM, settingsStore.settings.first().themeMode)
     }
 
     private class InMemoryRecoveryTimerBackupStore : RecoveryTimerBackupStore {

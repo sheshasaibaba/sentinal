@@ -94,4 +94,14 @@ class DefaultRulesTest {
         assertTrue("youtu.be" in DefaultBlockRules.deriveDomainsForAppName("YouTube"))
         assertTrue("fb.com" in DefaultBlockRules.deriveDomainsForAppName("Facebook"))
     }
+
+    @Test
+    fun `primaryDomainsForAppName returns user-facing domains for presets and custom apps`() {
+        assertEquals(listOf("x.com", "twitter.com"), DefaultBlockRules.primaryDomainsForAppName("X / Twitter"))
+        assertEquals(listOf("threads.net", "threads.com"), DefaultBlockRules.primaryDomainsForAppName("Threads"))
+        assertEquals(listOf("instagram.com"), DefaultBlockRules.primaryDomainsForAppName("Instagram"))
+        assertEquals(listOf("reddit.com"), DefaultBlockRules.primaryDomainsForAppName("Reddit"))
+        assertEquals(listOf("myapp.com"), DefaultBlockRules.primaryDomainsForAppName("My App"))
+        assertEquals(emptyList<String>(), DefaultBlockRules.primaryDomainsForAppName("a"))
+    }
 }
