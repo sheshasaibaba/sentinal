@@ -275,6 +275,20 @@ class BlockerAccessibilityService : AccessibilityService() {
                                     displayName,
                                     rewireDecision,
                                 )
+                                // Single calm check in case the app's Splash->Main transition
+                                // pushed the gate behind on cold start (avoids a 2–4s wait).
+                                reassertJob?.cancel()
+                                reassertJob = serviceScope.launch(Dispatchers.Main) {
+                                    delay(REWIRE_POST_SPLASH_CHECK_MS)
+                                    if (currentActivePackage() == pkg) {
+                                        BlockerRuntimeBridge.rewireGateLauncher?.invoke(
+                                            this@BlockerAccessibilityService,
+                                            pkg,
+                                            displayName,
+                                            rewireDecision,
+                                        )
+                                    }
+                                }
                             }
                         }
                         return
@@ -290,7 +304,7 @@ class BlockerAccessibilityService : AccessibilityService() {
                                 matchedTarget = displayName,
                                 reason = rewireDecision.reason,
                                 action = GuardAction.BLOCK_AND_RETURN_HOME,
-                                requireHomeAction = true,
+                                requireHomeAction = false,
                             ),
                         )
                         return
@@ -761,7 +775,8 @@ class BlockerAccessibilityService : AccessibilityService() {
     companion object {
         const val SAFE_BROWSER_REDIRECT_URL = "https://www.google.com"
         private const val BLOCK_DEBOUNCE_MS = 1_800L
-        private const val REWIRE_GATE_DEBOUNCE_MS = 2_000L
+        private const val REWIRE_GATE_DEBOUNCE_MS = 1_500L
+        private const val REWIRE_POST_SPLASH_CHECK_MS = 550L
         private const val BACK_NOTIFY_DEBOUNCE_MS = 700L
         private const val BLOCK_LOG_DEBOUNCE_MS = 2_000L
         private const val HOME_SETTLE_DELAY_MS = 380L

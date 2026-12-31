@@ -1,5 +1,6 @@
 package com.sentinel.app.ui.overlay
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -320,7 +321,12 @@ class BlockedOverlayActivity : ComponentActivity() {
                     putExtra(EXTRA_REWIRE_WEB_URL, decision.webFallbackUrl)
                 }
             }
-            runCatching { context.startActivity(intent) }
+            val options = ActivityOptions.makeCustomAnimation(
+                context,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out,
+            ).toBundle()
+            runCatching { context.startActivity(intent, options) }
         }
 
         fun launch(
@@ -340,7 +346,12 @@ class BlockedOverlayActivity : ComponentActivity() {
                     putExtra(EXTRA_BLOCKED_BROWSER_PKG, blockedBrowserPkg)
                 }
             }
-            runCatching { context.startActivity(intent) }
+            val options = ActivityOptions.makeCustomAnimation(
+                context,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out,
+            ).toBundle()
+            runCatching { context.startActivity(intent, options) }
         }
     }
 }
