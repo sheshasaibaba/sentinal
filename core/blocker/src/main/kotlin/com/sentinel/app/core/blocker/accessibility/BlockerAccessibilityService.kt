@@ -264,7 +264,7 @@ class BlockerAccessibilityService : AccessibilityService() {
                     RewireState.COOLDOWN -> {
                         val nowElapsed = SystemClock.elapsedRealtime()
                         val lastGate = lastRewireGateTimestampMs.get()
-                        if (lastGate == 0L || nowElapsed - lastGate >= BLOCK_DEBOUNCE_MS) {
+                        if (lastGate == 0L || nowElapsed - lastGate >= REWIRE_GATE_DEBOUNCE_MS) {
                             if (lastRewireGateTimestampMs.compareAndSet(lastGate, nowElapsed)) {
                                 val displayName = rewireSchedules
                                     .firstOrNull { it.targetId == rewireDecision.targetId }
@@ -439,28 +439,32 @@ class BlockerAccessibilityService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(HOME_SETTLE_DELAY_MS)
-                    launchOverlayWithReassert(null, blockedPkg, launchOverlay)
+                    launchOverlay(null)
                 }
             }
             isBrowserRedirect -> {
-                redirectBrowserToSafeTab(blockedPkg)
+                // Launch the block screen directly in one smooth transition — never race a browser
+                // ACTION_VIEW safe-tab intent against the overlay, which causes task ping-pong.
+                // Tapping "Back to Browser (Safe Tab)" on the overlay opens the safe tab cleanly.
+                launchOverlay(blockedPkg)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
-                    delay(BROWSER_REDIRECT_SETTLE_DELAY_MS)
-                    launchOverlayWithReassert(blockedPkg, blockedPkg, launchOverlay)
+                    delay(OVERLAY_REASSERT_DELAY_MS)
+                    if (currentActivePackage() == blockedPkg) {
+                        launchOverlay(blockedPkg)
+                    }
                 }
             }
             isInAppTabBlock -> {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(BROWSER_REDIRECT_SETTLE_DELAY_MS)
-                    launchOverlayWithReassert(null, blockedPkg, launchOverlay)
+                    launchOverlay(null)
                 }
             }
             else -> {
                 launchOverlay(null)
-                // Guard against splash-to-main transitions (e.g. Reddit) or OEM background-popup
-                // restrictions pushing the overlay behind: if the blocked package is still top
-                // window, re-assert once, then fall back to GLOBAL_ACTION_HOME if still blocked.
+                // Guard against splash-to-main transitions (e.g. Reddit) pushing the overlay behind:
+                // check once after a calm settle delay, then fall back to Home if still on top.
                 reassertJob = serviceScope.launch(Dispatchers.Main) {
                     delay(OVERLAY_REASSERT_DELAY_MS)
                     if (currentActivePackage() == blockedPkg) {
@@ -475,38 +479,6 @@ class BlockerAccessibilityService : AccessibilityService() {
         }
 
         recordBlockLogDebounced(now, decision)
-    }
-
-    /**
-     * Launches the block overlay and retries briefly on cold start if the browser redirect
-     * trampoline or system transition keeps Sentinel from reaching the foreground on attempt 1.
-     */
-    private suspend fun launchOverlayWithReassert(
-        browserPkg: String?,
-        blockedPkg: String,
-        launchOverlay: (String?) -> Unit,
-    ) {
-        launchOverlay(browserPkg)
-        repeat(COLD_START_OVERLAY_MAX_RETRIES) {
-            delay(OVERLAY_REASSERT_DELAY_MS)
-            val activePkg = currentActivePackage()
-            if (activePkg == packageName) return
-            // Re-launch if we're still stuck in the blocked app, launcher, or system transition.
-            val isLauncher = activePkg != null && (
-                activePkg.contains("launcher", ignoreCase = true) ||
-                    activePkg.contains("home", ignoreCase = true)
-                )
-            if (activePkg == null ||
-                activePkg == blockedPkg ||
-                isLauncher ||
-                ScreenGuardEvaluator.isTransientSystemPackage(activePkg)
-            ) {
-                launchOverlay(browserPkg)
-            } else {
-                // User already moved to another unrelated app; stop re-asserting.
-                return
-            }
-        }
     }
 
     private fun recordBlockLogDebounced(now: Long, decision: GuardDecision.Block) {
@@ -657,14 +629,6 @@ class BlockerAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun redirectBrowserToSafeTab(browserPkg: String) {
-        val safeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(SAFE_BROWSER_REDIRECT_URL)).apply {
-            setPackage(browserPkg)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { startActivity(safeIntent) }
-    }
-
     /**
      * Collects text from the window that produced the event.
      * Browsers and in-app browser hosts are queried strictly by their 1–3 scoped URL-bar view IDs
@@ -796,13 +760,13 @@ class BlockerAccessibilityService : AccessibilityService() {
 
     companion object {
         const val SAFE_BROWSER_REDIRECT_URL = "https://www.google.com"
-        private const val BLOCK_DEBOUNCE_MS = 350L
+        private const val BLOCK_DEBOUNCE_MS = 1_800L
+        private const val REWIRE_GATE_DEBOUNCE_MS = 2_000L
         private const val BACK_NOTIFY_DEBOUNCE_MS = 700L
         private const val BLOCK_LOG_DEBOUNCE_MS = 2_000L
         private const val HOME_SETTLE_DELAY_MS = 380L
-        private const val BROWSER_REDIRECT_SETTLE_DELAY_MS = 320L
-        private const val OVERLAY_REASSERT_DELAY_MS = 350L
-        private const val COLD_START_OVERLAY_MAX_RETRIES = 3
+        private const val BROWSER_REDIRECT_SETTLE_DELAY_MS = 260L
+        private const val OVERLAY_REASSERT_DELAY_MS = 650L
         private const val CONTENT_SCAN_MIN_INTERVAL_MS = 400L
         private const val SETTINGS_CONTENT_SCAN_MIN_INTERVAL_MS = 100L
         private const val MIN_USAGE_RECHECK_DELAY_MS = 1_000L

@@ -878,10 +878,62 @@ fun BlocksScreen(
                                             color = FocusColors.TextSecondary,
                                         )
                                     }
-                                    StatusPill(
-                                        text = if (isMonitored) "Covered" else "Uncovered",
-                                        accentColor = if (isMonitored) FocusColors.Emerald else FocusColors.Amber,
-                                    )
+                                    if (browser.isBuiltInSupported) {
+                                        StatusPill(
+                                            text = "Covered",
+                                            accentColor = FocusColors.Emerald,
+                                        )
+                                    } else if (isMonitored) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            StatusPill(
+                                                text = "Covered",
+                                                accentColor = FocusColors.Emerald,
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    onRequestRemoveCustomBrowser(
+                                                        browser.packageName,
+                                                        browser.appName,
+                                                        uiState.isStrictLockEnabled,
+                                                    )
+                                                },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (uiState.isStrictLockEnabled) Icons.Default.Lock else Icons.Default.DeleteOutline,
+                                                    contentDescription = "Remove browser",
+                                                    tint = if (uiState.isStrictLockEnabled) FocusColors.Amber else FocusColors.TextSecondary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                confirmBeforeGuardedAdd(
+                                                    "Cover ${browser.appName}?",
+                                                    "Sentinel will block listed websites inside ${browser.appName}.",
+                                                    "Cover",
+                                                ) {
+                                                    onAddCustomBrowser(browser.packageName, browser.appName)
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, FocusColors.Indigo.copy(alpha = 0.65f)),
+                                        ) {
+                                            Text(
+                                                text = "Cover",
+                                                color = FocusColors.Indigo,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
                                 }
                             }
 

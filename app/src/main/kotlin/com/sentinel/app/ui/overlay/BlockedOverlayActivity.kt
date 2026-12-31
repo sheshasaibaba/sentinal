@@ -3,6 +3,7 @@ package com.sentinel.app.ui.overlay
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -149,16 +150,43 @@ class BlockedOverlayActivity : ComponentActivity() {
     }
 
     private fun returnToBrowserSafeTab(browserPkg: String) {
-        // BlockerAccessibilityService already switched the browser onto 1 safe tab before showing
-        // this overlay. Re-launch/resume the browser task instead of firing a second ACTION_VIEW
-        // intent so we never open a duplicate second tab.
-        val resumeIntent = packageManager.getLaunchIntentForPackage(browserPkg)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        // Open one safe tab in the browser only when the user chooses to go back, so the browser
+        // never fights this overlay for foreground focus during the initial block.
+        val safeIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse(BlockerAccessibilityService.SAFE_BROWSER_REDIRECT_URL),
+        ).apply {
+            setPackage(browserPkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (resumeIntent != null) {
-            runCatching { startActivity(resumeIntent) }
+        val openedSafe = runCatching { startActivity(safeIntent) }.isSuccess
+        if (!openedSafe) {
+            val resumeIntent = packageManager.getLaunchIntentForPackage(browserPkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            if (resumeIntent != null) {
+                runCatching { startActivity(resumeIntent) }
+            }
         }
         finish()
+    }
+
+    private fun applyCalmFadeTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_OPEN,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out,
+            )
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_CLOSE,
+                android.R.anim.fade_in,
+                android.R.anim.fade_out,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -170,6 +198,7 @@ class BlockedOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyCalmFadeTransition()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
