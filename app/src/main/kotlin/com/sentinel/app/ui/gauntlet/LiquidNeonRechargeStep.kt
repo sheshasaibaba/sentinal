@@ -65,11 +65,7 @@ private enum class LiquidPhase {
 }
 
 private val FINAL_CONFIRM_PHRASES = listOf(
-    "I choose this on purpose not out of habit",
-    "My focus is my choice and I own this unlock",
-    "No impulse here I am unlocking with a clear head",
-    "I stand behind this decision and my time",
-    "Clear mind real reason no autopilot",
+    "I am unlocking this on purpose, not by habit",
 )
 
 // ~25 seconds of continuous unbroken holding; lifting early immediately flushes at 0.90/sec.
@@ -647,7 +643,10 @@ fun LiquidNeonRechargeStep(
                 OutlinedTextField(
                     value = typedPhrase,
                     onValueChange = { next ->
-                        if (isSingleCharManualEdit(typedPhrase, next)) {
+                        val isAutoSpacePunctuation = next.length == typedPhrase.length + 2 &&
+                            next.startsWith(typedPhrase) &&
+                            next.endsWith(" ")
+                        if (isSingleCharManualEdit(typedPhrase, next) || isAutoSpacePunctuation) {
                             typedPhrase = next
                         } else {
                             onError("Paste is disabled. Type it manually.")
@@ -676,8 +675,11 @@ fun LiquidNeonRechargeStep(
 
             GradientButton(
                 onClick = {
-                    val normalized = typedPhrase.trim().replace(Regex("\\s+"), " ")
-                    if (normalized.equals(activePhrase, ignoreCase = true)) {
+                    fun cleanPhrase(s: String) = s
+                        .replace(Regex("[^a-zA-Z0-9\\s]"), "")
+                        .trim()
+                        .replace(Regex("\\s+"), " ")
+                    if (cleanPhrase(typedPhrase).equals(cleanPhrase(activePhrase), ignoreCase = true)) {
                         onCompleted()
                     } else {
                         onError("Type the line as shown above.")
