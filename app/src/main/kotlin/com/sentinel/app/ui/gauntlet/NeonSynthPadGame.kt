@@ -89,6 +89,7 @@ fun NeonSynthPadGame(
     var errorPad by remember { mutableIntStateOf(-1) }
     var inputIndex by remember { mutableIntStateOf(0) }
     var isWatching by remember { mutableStateOf(true) }
+    var stageCleared by remember { mutableStateOf(false) }
     var replayKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(stage, replayKey) {
@@ -151,11 +152,13 @@ fun NeonSynthPadGame(
             StatusPill(
                 text = when {
                     errorPad >= 0 -> "WRONG PAD! RESETTING…"
+                    stageCleared -> "NICE! NEXT ROUND…"
                     isWatching -> "WATCH SEQUENCE"
                     else -> "YOUR TURN ($inputIndex/${sequence.size})"
                 },
                 accentColor = when {
                     errorPad >= 0 -> FocusColors.Rose
+                    stageCleared -> FocusColors.Emerald
                     isWatching -> FocusColors.Amber
                     else -> LaserLime
                 },
@@ -207,7 +210,13 @@ fun NeonSynthPadGame(
                                             if (stage >= totalStages) {
                                                 onCompleted()
                                             } else {
-                                                stage += 1
+                                                isWatching = true
+                                                stageCleared = true
+                                                scope.launch {
+                                                    delay(1_500L)
+                                                    stageCleared = false
+                                                    stage += 1
+                                                }
                                             }
                                         }
                                     } else {

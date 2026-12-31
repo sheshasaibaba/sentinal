@@ -65,11 +65,11 @@ private enum class LiquidPhase {
 }
 
 private val FINAL_CONFIRM_PHRASES = listOf(
-    "I choose this deliberately, not out of habit",
-    "My focus is my choice, and I own this unlock",
-    "No impulse here, I am unlocking with a clear head",
+    "I choose this on purpose not out of habit",
+    "My focus is my choice and I own this unlock",
+    "No impulse here I am unlocking with a clear head",
     "I stand behind this decision and my time",
-    "Clear mind, real reason, no autopilot",
+    "Clear mind real reason no autopilot",
 )
 
 // ~25 seconds of continuous unbroken holding; lifting early immediately flushes at 0.90/sec.
@@ -677,10 +677,10 @@ fun LiquidNeonRechargeStep(
             GradientButton(
                 onClick = {
                     val normalized = typedPhrase.trim().replace(Regex("\\s+"), " ")
-                    if (normalized == activePhrase) {
+                    if (normalized.equals(activePhrase, ignoreCase = true)) {
                         onCompleted()
                     } else {
-                        onError("Type the line exactly as shown.")
+                        onError("Type the line as shown above.")
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
